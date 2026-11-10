@@ -6,6 +6,7 @@ are app-internal (e.g. _tasks, .trash) and hidden from the notes tree.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from dataclasses import dataclass
@@ -18,8 +19,31 @@ TRASH = ".trash"
 _WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]")
 
 
+TRASH_INDEX = "_index.json"
+_TRASH_NAME_RE = re.compile(r"^(\d{8}-\d{6})-(?:(\d+)-)?(.+)$")
+
+
 class VaultError(Exception):
     pass
+
+
+@dataclass
+class TrashItem:
+    path: Path  # where it is now, inside .trash
+    name: str  # its original name
+    original: str | None  # where it was, relative to the vault (None = not recorded)
+    deleted: datetime | None
+    is_dir: bool
+    size: int  # bytes (folders: total)
+
+
+def _size(path: Path) -> int:
+    try:
+        if path.is_file():
+            return path.stat().st_size
+        return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+    except OSError:
+        return 0
 
 
 def is_hidden(path: Path) -> bool:
@@ -92,13 +116,98 @@ class Vault:
         src.rename(dest)
         return dest
 
+    # ---- trash ------------------------------------------------------------
+    # Deleting moves items to <vault>/.trash/<YYYYmmdd-HHMMSS>-<name> and records where
+    # they came from in .trash/_index.json, so they can be restored to the same place.
+
+    @property
+    def trash_dir(self) -> Path:
+        return self.root / TRASH
+
+    def _trash_index(self) -> dict[str, dict]:
+        try:
+            return json.loads((self.trash_dir / TRASH_INDEX).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _save_trash_index(self, index: dict[str, dict]) -> None:
+        self.trash_dir.mkdir(exist_ok=True)
+        path = self.trash_dir / TRASH_INDEX
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(index, indent=1, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+
     def trash(self, path: Path) -> Path:
         """Move to <vault>/.trash instead of deleting permanently."""
-        trash_dir = self.root / TRASH
-        trash_dir.mkdir(exist_ok=True)
-        dest = trash_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{path.name}"
+        self.trash_dir.mkdir(exist_ok=True)
+        now = datetime.now()
+        dest = self.trash_dir / f"{now:%Y%m%d-%H%M%S}-{path.name}"
+        n = 2
+        while dest.exists():  # two deletes of the same name in the same second
+            dest = self.trash_dir / f"{now:%Y%m%d-%H%M%S}-{n}-{path.name}"
+            n += 1
+        original = self.rel(path)
         shutil.move(str(path), dest)
+        index = self._trash_index()
+        index[dest.name] = {"original": original, "deleted": now.isoformat(timespec="seconds")}
+        self._save_trash_index(index)
         return dest
+
+    def trash_items(self) -> list[TrashItem]:
+        """Everything in .trash, newest first."""
+        if not self.trash_dir.is_dir():
+            return []
+        index = self._trash_index()
+        items = []
+        for path in self.trash_dir.iterdir():
+            if path.name in (TRASH_INDEX, TRASH_INDEX + ".tmp"):
+                continue
+            info = index.get(path.name, {})
+            m = _TRASH_NAME_RE.match(path.name)
+            name = m.group(3) if m else path.name
+            try:
+                deleted = datetime.fromisoformat(info["deleted"]) if "deleted" in info else \
+                    datetime.strptime(m.group(1), "%Y%m%d-%H%M%S") if m else None
+            except ValueError:
+                deleted = None
+            items.append(TrashItem(path, name, info.get("original"), deleted, path.is_dir(), _size(path)))
+        return sorted(items, key=lambda i: i.deleted or datetime.min, reverse=True)
+
+    def restore(self, item: TrashItem) -> Path:
+        """Move an item back where it was (or the vault root if unknown). Never overwrites:
+        if something is already there, the restored copy gets ' (restored)' in its name."""
+        target = self.root / item.original if item.original else self.root / item.name
+        if self.root not in target.resolve().parents and target.resolve() != self.root:
+            target = self.root / item.name
+        if target.exists():
+            stem, suffix = (target.name, "") if item.is_dir else (target.stem, target.suffix)
+            n = 1
+            while target.exists():
+                label = " (restored)" if n == 1 else f" (restored {n})"
+                target = target.with_name(f"{stem}{label}{suffix}")
+                n += 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(item.path), target)
+        index = self._trash_index()
+        if index.pop(item.path.name, None) is not None:
+            self._save_trash_index(index)
+        return target
+
+    def empty_trash(self, items: list[TrashItem] | None = None) -> int:
+        """Send items (default: everything) from .trash to the computer's Recycle Bin /
+        Trash, so the OS can still recover them. Returns how many were sent."""
+        from send2trash import send2trash
+
+        items = self.trash_items() if items is None else items
+        index = self._trash_index()
+        sent = 0
+        for item in items:
+            if item.path.exists():
+                send2trash(str(item.path))
+                sent += 1
+            index.pop(item.path.name, None)
+        self._save_trash_index(index)
+        return sent
 
     def _join(self, folder: Path, name: str) -> str:
         base = "" if folder == self.root else self.rel(folder) + "/"

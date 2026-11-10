@@ -9,16 +9,117 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, ListItem, ListView, Select, Static
+from pathlib import Path
+
+from textual.widgets import Button, DirectoryTree, Input, Label, ListItem, ListView, Select, Static
 
 from selforg.core import claude, learn
 from selforg.core.learn import Topic
+from selforg.core.materials import SUPPORTED, MaterialError, extract_text, parse_paths
 from selforg.core.vault import Vault
 from selforg.screens.dialogs import ConfirmDialog
 from selforg.screens.toolbar import Toolbar, ToolbarHost
 
 LEVELS = [("Total beginner", "total beginner"), ("Know a little", "knows a little"),
           ("Intermediate", "intermediate"), ("Advanced, filling gaps", "advanced, filling gaps")]
+
+
+def _start_folders() -> list[tuple[str, str]]:
+    home = Path.home()
+    options = []
+    for label, path in (("Downloads", home / "Downloads"), ("Documents", home / "Documents"),
+                        ("Desktop", home / "Desktop"), ("OneDrive", home / "OneDrive"), ("Home", home)):
+        if path.is_dir():
+            options.append((label, str(path)))
+    return options or [("Home", str(home))]
+
+
+class FileTree(DirectoryTree):
+    """Folders plus the file types Learn can read."""
+
+    def filter_paths(self, paths):
+        return [p for p in paths if not p.name.startswith((".", "$", "~"))
+                and (p.is_dir() or p.suffix.lower() in SUPPORTED)]
+
+
+def check_files(text: str) -> tuple[list[Path], str | None]:
+    """Paths from a typed/pasted/dragged box, plus an error message if any are unusable."""
+    paths = parse_paths(text)
+    for path in paths:
+        if not path.is_file():
+            return paths, f"Can't find {path}"
+        if path.suffix.lower() not in SUPPORTED:
+            return paths, f"{path.name}: can't read {path.suffix} files (use {', '.join(sorted(SUPPORTED))})"
+    return paths, None
+
+
+class FilePickerDialog(ModalScreen):
+    """Pick files to add: drag them in, paste paths, or click them in the browser.
+    Dismisses with a list of Paths, or None."""
+
+    DEFAULT_CSS = """
+    FilePickerDialog { align: center middle; }
+    FilePickerDialog > Vertical { width: 100; max-width: 95%; height: 90%; padding: 1 2;
+                                  border: thick $accent; background: $surface; }
+    FilePickerDialog Label { margin-top: 1; color: $text-muted; }
+    FilePickerDialog .row { height: auto; }
+    FilePickerDialog #start { width: 30; }
+    FilePickerDialog FileTree { height: 1fr; border: round $panel-lighten-2; }
+    FilePickerDialog #error { color: $error; height: auto; }
+    FilePickerDialog .buttons { height: auto; margin-top: 1; align-horizontal: right; }
+    FilePickerDialog .buttons Button { margin-left: 1; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, title: str = "Add your files"):
+        super().__init__()
+        self.title_text = title
+
+    def compose(self) -> ComposeResult:
+        folders = _start_folders()
+        with Vertical():
+            yield Static(f"[b]{self.title_text}[/b]  slides (.pptx), PDFs, Word (.docx), text or Markdown")
+            yield Label("Drag files here from File Explorer, paste their paths (separate with ;), or click them below")
+            yield Input(placeholder='e.g. "C:\\Users\\you\\Downloads\\Lecture 3.pptx"', id="paths")
+            with Horizontal(classes="row"):
+                yield Label("Browse from:  ")
+                yield Select(folders, value=folders[0][1], allow_blank=False, id="start")
+            yield FileTree(folders[0][1], id="browser")
+            yield Static("", id="error")
+            with Horizontal(classes="buttons"):
+                yield Button("Cancel", id="cancel")
+                yield Button("Add files", id="add", variant="primary")
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id == "start":
+            self.query_one(FileTree).path = Path(event.value)
+
+    def on_directory_tree_file_selected(self, event: DirectoryTree.FileSelected) -> None:
+        box = self.query_one("#paths", Input)
+        current = [p for p in parse_paths(box.value)]
+        if Path(event.path) not in current:
+            box.value = "; ".join(str(p) for p in current + [Path(event.path)])
+        self.query_one("#error", Static).update(f"Added {Path(event.path).name}. Pick more, or click Add files.")
+
+    def _submit(self) -> None:
+        paths, error = check_files(self.query_one("#paths", Input).value)
+        if not paths:
+            self.query_one("#error", Static).update("Pick at least one file.")
+            return
+        if error:
+            self.query_one("#error", Static).update(error)
+            return
+        self.dismiss(paths)
+
+    def on_input_submitted(self) -> None:
+        self._submit()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._submit() if event.button.id == "add" else self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class NewTopicDialog(ModalScreen):
@@ -28,6 +129,8 @@ class NewTopicDialog(ModalScreen):
                                 border: thick $accent; background: $surface; }
     NewTopicDialog Label { margin-top: 1; color: $text-muted; }
     NewTopicDialog #error { color: $error; height: auto; }
+    NewTopicDialog .row { height: auto; }
+    NewTopicDialog #files { width: 1fr; }
     NewTopicDialog .buttons { height: auto; margin-top: 1; align-horizontal: right; }
     NewTopicDialog .buttons Button { margin-left: 1; }
     """
@@ -44,6 +147,10 @@ class NewTopicDialog(ModalScreen):
             yield Input(placeholder="e.g. query my own data at work / play 3 songs", id="goal")
             yield Label("Time available (optional)")
             yield Input(placeholder="e.g. 30 min a day for 2 weeks", id="time")
+            yield Label("Your files (optional): slides, PDFs, docs. The path is built around them")
+            with Horizontal(classes="row"):
+                yield Input(placeholder="drag files here, or click Browse…", id="files")
+                yield Button("Browse…", id="browse")
             yield Static("", id="error")
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
@@ -54,19 +161,43 @@ class NewTopicDialog(ModalScreen):
         if not topic:
             self.query_one("#error", Static).update("Enter what you want to learn.")
             return
+        files, error = check_files(self.query_one("#files", Input).value)
+        if error:
+            self.query_one("#error", Static).update(error)
+            return
         self.dismiss({"topic": topic, "level": self.query_one("#level", Select).value,
                       "goal": self.query_one("#goal", Input).value.strip(),
-                      "time": self.query_one("#time", Input).value.strip()})
+                      "time": self.query_one("#time", Input).value.strip(), "files": files})
 
     def on_input_submitted(self) -> None:
         self._submit()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
+        if event.button.id == "browse":
+            def picked(paths: list[Path] | None) -> None:
+                if paths:
+                    box = self.query_one("#files", Input)
+                    existing = parse_paths(box.value)
+                    box.value = "; ".join(str(p) for p in existing + [p for p in paths if p not in existing])
+            self.app.push_screen(FilePickerDialog("Files to build the path on"), picked)
+            return
         self._submit() if event.button.id == "go" else self.dismiss(None)
 
     def action_cancel(self) -> None:
         self.dismiss(None)
+
+
+class MaterialItem(ListItem):
+    def __init__(self, path: Path):
+        icon = {".pdf": "📄", ".pptx": "📊", ".docx": "📝"}.get(path.suffix.lower(), "🗒")
+        super().__init__(Label(Text(f"{icon} {path.name}")))
+        self.path = path
+        self.tooltip = "Enter / double-click: open it"
+
+    def on_click(self, event) -> None:
+        if event.chain == 2:
+            self.app.open_url(self.path.as_uri())
 
 
 class TopicItem(ListItem):
@@ -90,7 +221,9 @@ class LearnView(ToolbarHost, Horizontal):
     LearnView #learn-title, LearnView #chat-title { text-style: bold; padding: 1 0 0 0; }
     LearnView #learn-status { color: $warning; height: auto; }
     LearnView #learn-help { color: $text-muted; height: auto; margin-top: 1; }
-    LearnView ListView { height: 1fr; }
+    LearnView #topics { height: 1fr; }
+    LearnView #mat-title { text-style: bold; margin-top: 1; }
+    LearnView #materials { height: auto; max-height: 8; min-height: 2; }
     LearnView #learn-right { width: 1fr; padding: 0 1; }
     LearnView #chat { height: 1fr; border: round $panel-lighten-2; padding: 0 1; }
     LearnView .msg { margin: 1 0 0 0; height: auto; }
@@ -116,6 +249,14 @@ class LearnView(ToolbarHost, Horizontal):
             )
             yield Static("", id="learn-status")
             yield ListView(id="topics")
+            yield Static("Your files", id="mat-title")
+            yield Toolbar(
+                ("+ Add files", "add_files", "Add slides, PDFs or docs to this skill; the path and tutor use them", "+"),
+                ("Remove", "remove_file", "Move the selected file to the trash", "Del"),
+                ("Rebuild path", "rebuild_path", "Update the learning path around your files (keeps finished steps)", "Rebuild"),
+                id="mat-bar",
+            )
+            yield ListView(id="materials")
             yield Static("", id="learn-help")
         with Vertical(id="learn-right"):
             yield Static("Tutor", id="chat-title")
@@ -151,6 +292,97 @@ class LearnView(ToolbarHost, Horizontal):
         if isinstance(event.item, TopicItem):
             self.topic = event.item.topic
             await self.show_chat()
+            await self.show_materials()
+
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        if isinstance(event.item, MaterialItem):
+            self.app.open_url(event.item.path.as_uri())
+
+    async def show_materials(self) -> None:
+        lv = self.query_one("#materials", ListView)
+        await lv.clear()
+        files = learn.list_materials(self.topic) if self.topic else []
+        await lv.extend(MaterialItem(f) for f in files)
+        if files:
+            lv.index = 0
+        title = f"Your files ({len(files)})" if files else "Your files: none yet. Add slides or notes to tailor the path"
+        self.query_one("#mat-title", Static).update(title)
+
+    # ---- your files ----
+
+    def action_add_files(self) -> None:
+        if self.topic is None:
+            self.app.notify("Create or pick a skill first.", severity="warning")
+            return
+        topic = self.topic
+
+        def picked(paths: list[Path] | None) -> None:
+            if paths:
+                self.query_one("#learn-status", Static).update(f"⏳ Reading {len(paths)} file(s)…")
+                self._add_files(topic, paths)
+
+        self.app.push_screen(FilePickerDialog(f"Add files to {topic.name}"), picked)
+
+    @work(thread=True, group="learn-files")
+    def _add_files(self, topic: Topic, paths: list[Path]) -> None:
+        added, errors = [], []
+        for path in paths:
+            try:
+                added.append(learn.add_material(topic, path).name)
+            except (MaterialError, OSError) as err:
+                errors.append(str(err))
+        self.app.call_from_thread(self._files_added, topic, added, errors)
+
+    async def _files_added(self, topic: Topic, added: list[str], errors: list[str]) -> None:
+        self.query_one("#learn-status", Static).update("")
+        for err in errors:
+            self.app.notify(err, severity="error", timeout=10)
+        if added:
+            self.app.notify(f"Added {', '.join(added)}. The tutor will use them now; click Rebuild path to "
+                            "update the path around them.", title="Files added", timeout=10)
+        if self.topic and self.topic.folder == topic.folder:
+            await self.show_materials()
+
+    def action_remove_file(self) -> None:
+        lv = self.query_one("#materials", ListView)
+        item = lv.highlighted_child
+        if not isinstance(item, MaterialItem):
+            return
+
+        async def done(yes: bool | None) -> None:
+            if yes:
+                learn.forget_material_cache(item.path)
+                self.vault.trash(item.path)
+                await self.show_materials()
+
+        self.app.push_screen(ConfirmDialog(f"Remove {item.path.name} from this skill? It goes to the Trash."), done)
+
+    def action_rebuild_path(self) -> None:
+        if self.topic is None:
+            return
+        if not learn.list_materials(self.topic):
+            self.app.notify("Add some files first (+ Add files), then rebuild the path.", severity="warning")
+            return
+        self.query_one("#learn-status", Static).update(f"⏳ Rebuilding the {self.topic.name} path around your files…")
+        self._rebuild(self.topic)
+
+    @work(thread=True, group="learn-rebuild")
+    def _rebuild(self, topic: Topic) -> None:
+        try:
+            learn.rebuild_path(topic, self.model)
+            error = None
+        except (claude.ClaudeError, learn.LearnError, MaterialError, OSError) as err:
+            error = str(err)
+        self.app.call_from_thread(self._rebuilt, topic, error)
+
+    async def _rebuilt(self, topic: Topic, error: str | None) -> None:
+        self.query_one("#learn-status", Static).update("")
+        if error:
+            self.app.notify(error, title="Couldn't rebuild the path", severity="error", timeout=12)
+            return
+        await self.reload(select=topic.name)
+        self.app.notify("Path updated around your files (your old version is saved as "
+                        "'path (before rebuild).md'). Open path to see it.", title="Done", timeout=10)
 
     async def show_chat(self) -> None:
         chat = self.query_one("#chat", VerticalScroll)
@@ -226,8 +458,8 @@ class LearnView(ToolbarHost, Horizontal):
     def _make(self, choice: dict) -> None:
         try:
             topic, error = learn.make_path(self.vault.root, choice["topic"], choice["level"], choice["goal"],
-                                           choice["time"], self.model), None
-        except (claude.ClaudeError, learn.LearnError, OSError) as err:
+                                           choice["time"], self.model, files=choice.get("files")), None
+        except (claude.ClaudeError, learn.LearnError, MaterialError, OSError) as err:
             topic, error = None, str(err)
         self.app.call_from_thread(self._made, topic, error)
 

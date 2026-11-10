@@ -108,6 +108,23 @@ def make_guide(vault: Vault, target: Path, model: str, ask: Ask | None = None) -
     return path
 
 
+# ---- organize a note ----------------------------------------------------------
+
+def organize_note(text: str, model: str, ask: Ask | None = None) -> str:
+    """Claude's cleaned-up version of a note (same content, better structure)."""
+    ask = ask or claude.ask
+    if not text.strip():
+        raise StudyError("This note is empty, so there's nothing to organize.")
+    if len(text) > MAX_SOURCE_CHARS:
+        raise StudyError("This note is too long to organize in one go. Split it into smaller notes first.")
+    system = (PROMPTS_DIR / "organize_note.md").read_text(encoding="utf-8")
+    result = ask("Reorganize the note on stdin.", stdin=text, system_prompt=system, model=model)
+    organized = claude._strip_fences(result.text)
+    if not organized.strip():
+        raise StudyError("Claude returned an empty note. Try again.")
+    return organized.rstrip() + "\n"
+
+
 # ---- flashcards ---------------------------------------------------------------
 
 def card_id(front: str) -> str:

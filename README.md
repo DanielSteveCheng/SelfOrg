@@ -333,22 +333,96 @@ You can edit it straight away, and it **autosaves** one second after you stop ty
 | + Note | `n` | New note in the selected folder. Type `Sub/Name` to create subfolders at the same time. |
 | + Folder | `f` | New folder in the selected folder |
 | Rename/Move | `r` | Rename the selected item. Changing its folder part moves it, e.g. `Classes/CS201/lec4`. |
-| Delete | `x` / `Delete` | Move to the vault's `.trash` folder. Nothing is permanently deleted, so you can recover it from there. |
+| Delete | `x` / `Delete` | Move it to the **Trash**. Nothing is permanently deleted. |
+| Trash | `t` | Open the Trash: restore deleted items, or send them to the Recycle Bin (see below) |
 | Search | `/` or `Ctrl+F` | Search all note names and contents. Click a result, or use ↓ then Enter. |
 | Guide | `g` | Claude makes a **study guide** from the selected note or folder (see [Study](#study)) |
 | Cards | `c` | Claude makes **flashcards** from the selected note or folder |
 | Sheet | `s` | Claude makes a printable **cheat sheet**. You pick the size and sides first. |
+| Organize | | Claude tidies up the **open note** and shows a preview next to it first (see below) |
 | Edit/Preview | `Ctrl+R` | Switch between editing and the rendered Markdown view |
 | Save | `Ctrl+S` | Save now (normally not needed) |
 
 Rename and Delete act on the item highlighted in the tree. If nothing is highlighted,
 they act on the open note.
 
+**Formatting.** The editor works like a normal word processor. Use the formatting bar
+above the note (↶ Undo, ↷ Redo, **B**, *I*, • List, 1. List, → Indent, ← Outdent, Heading, Live) or these keys:
+
 | Key (in the editor) | Action |
 |---|---|
+| `Ctrl+B` | **Bold** the selected text. With nothing selected, start typing bold. Press again to remove it. |
+| `Ctrl+T` | *Italic*. (`Ctrl+I` can't be used because terminals send it as Tab.) |
+| `Ctrl+L` | Bullet list on/off for the current or selected lines |
+| `Tab` / `Shift+Tab` | Indent / outdent. On a bullet, this nests it under the one above. |
+| `Enter` in a list | Starts the next bullet, number, or `[ ]` checkbox. Enter on an empty bullet ends the list, or steps out one level if it's nested. |
 | `Esc` | Back to the folder tree |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo (formatting too). Also the ↶ / ↷ buttons. |
+| `Ctrl+A` | Select all |
+| `Shift`+arrows | Select by character / line |
+| `Ctrl+Shift+←` / `→` | Select word by word |
+| `Ctrl+Shift+↑` / `↓` | Select line by line (same as `Shift+↑/↓`) |
+| `Ctrl+Shift+Home` / `End` | Select to the start / end of the note |
+| `Ctrl+↑` / `↓`, `Ctrl+Home` / `End` | Move line by line / to the start or end of the note |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
+
+**Live preview (like Obsidian).** Lines you're *not* editing hide the Markdown symbols and
+show the formatting:
+
+| You type | You see |
+|---|---|
+| `**bold**` / `*italic*` / `~~old~~` | **bold** / *italic* / ~~old~~ |
+| `# Heading` / `## Subheading` | a colored heading, no `#` |
+| `- item` | • item |
+| `- [ ] task` / `- [x] task` | ☐ task / ☑ ~~task~~ |
+| `[[Other note]]`, `[text](https://…)` | an underlined link |
+| `` `code` `` / `> quote` | shaded code / ▌ quote |
+| `# Title` (top-level) | a **centered**, underlined title |
+| a Markdown table (`\| a \| b \|` rows) | a **boxed table** with aligned columns and a bold header row |
+| `---` | a line across the full width |
+
+The line with your cursor (or any lines you've selected) switches back to the raw text so
+you can edit it exactly. When you edit any row of a table, the whole table shows raw so the
+`|` columns line up while you type. The editor also has page margins, like the rendered preview. Clicking a previewed line puts the cursor on the character you
+clicked. When you click away from the editor, every line is previewed. Code blocks
+(between ` ``` ` lines) always stay raw. Click **Live** on the formatting bar to turn live
+preview off or on (remembered on this computer).
+
+Notes are still saved as standard Markdown (`.md`), so the formatting also shows in
+Preview (`Ctrl+R`), in Obsidian, and when Claude makes study material from them.
+
+**Trash.** Deleting anything in the app (a note, folder, study material or Learn skill) moves
+it to the vault's Trash, a hidden `.trash` folder that syncs to your other computers. Click
+**Trash** on the Notes toolbar (or press `t` in the folder tree) to see everything there,
+with where it was and when it was deleted:
+
+| Button | Key | Action |
+|---|---|---|
+| Restore | `r` | Put the selected item back **where it was**. If something with that name is already there, the restored copy is named "… (restored)". |
+| Send to Recycle Bin | `d` / `Delete` | Remove the selected item from the vault, into this computer's **Windows Recycle Bin** (the Trash on a Mac) |
+| Empty trash | `Shift+E` | Send everything in the Trash to the Recycle Bin (asks first) |
+
+Items sent to the Recycle Bin disappear from the vault on every computer (OneDrive syncs the
+removal), but you can still recover them from the Windows Recycle Bin, or for 30 days from
+the OneDrive recycle bin at onedrive.com. Items deleted before this feature existed don't
+have their original folder recorded, so they're restored to the top of the vault.
+
+**Organize a messy note.** Open a note you wrote in a hurry and click **Organize**. Claude
+rewrites it with a title, sections, bullets, numbered steps and **bold** key terms. It
+keeps every fact, your exact vocabulary terms, your `[[links]]` and your checkboxes, and
+only fixes obvious typos. The result appears in a **preview panel to the right of your
+note** (about 15–40 seconds), so you can compare them side by side:
+
+| Button | Action |
+|---|---|
+| ✓ Accept | Replace your note with Claude's version. It's a normal edit, so **Ctrl+Z / ↶ Undo** brings your original back. |
+| Save as new | Keep your note unchanged and save Claude's version next to it as "<name> (organized).md" |
+| ↻ Try again | Ask for another version |
+| ✕ Close | Discard Claude's version |
+
+Nothing changes until you click Accept or Save as new. If you edit the note while Claude is
+working, Accept asks before replacing it. The instructions Claude follows are in
+`selforg/prompts/organize_note.md`, which you can edit.
 
 **Linking notes.** Write `[[Note name]]` or `[[Folder/Note name|link text]]`. In preview,
 click the link to jump to that note. If the note doesn't exist yet, it is created.
@@ -468,6 +542,36 @@ Pick up a new skill quickly with a learning path and a tutor that knows it.
 | Open path | `o` | Open the path in Notes (read it, tick steps) |
 | Export skill | `e` | Turn this tutor into a **Claude Code skill** (`learn-<skill>`) |
 | Delete | `d` | Move the skill's folder (path + chat) to `.trash` |
+
+#### Using your own slides, PDFs and notes
+
+If you already have material (lecture slides, a textbook chapter, a handout), add it and
+the skill is built around it instead of starting from scratch.
+
+- **When creating a skill:** in the **+ New skill** form, put your files in **Your files**.
+  Drag them in from File Explorer (Windows Terminal pastes the path), paste paths separated
+  by `;`, or click **Browse…** to pick them.
+- **Later:** select the skill and click **+ Add files** under **Your files**.
+
+Supported: **PowerPoint (.pptx)**, **PDF**, **Word (.docx)**, **.txt** and **.md**. Speaker
+notes on slides are included. Scanned slides and images have no readable text, so they
+can't be used yet. Old `.ppt` / `.doc` files need saving as `.pptx` / `.docx` first.
+
+What happens with them:
+- Copies are stored in `Learn/<skill>/materials/` (your originals are untouched), so they
+  sync to your other computers.
+- **The path** follows your files' order and terms, and points steps at exact slides or pages,
+  e.g. "Learn: *Lecture 3.pptx*, slides 4–9". It adds outside resources only where your
+  files leave gaps.
+- **The tutor** teaches from and quizzes you on your files, and says where things are
+  ("slide 7").
+- **Rebuild path** updates an existing path after you add files. Steps you've finished stay
+  checked, and the previous version is saved as `path (before rebuild).md`.
+- **Remove** moves a file to the Trash. Double-click a file (or press Enter) to open it in
+  its usual app.
+
+Very long files are trimmed to fit (about 80,000 characters in total per request), so for a
+whole textbook, add just the chapters you need.
 
 **Export skill** writes `~/.claude/skills/learn-<skill>/SKILL.md`. In any Claude Code chat,
 say e.g. *"let's continue learning Excel pivot tables"*. Claude Code reads the **same
@@ -774,6 +878,7 @@ time you generate:
 | File | Controls |
 |---|---|
 | `selforg/prompts/study_guide.md` | Study guide structure and style |
+| `selforg/prompts/organize_note.md` | How **Organize** restructures a note |
 | `selforg/prompts/learning_path.md` | How Learn paths are structured |
 | `selforg/prompts/tutor.md` | How the Learn tutor teaches |
 | `skills/flashcards/card-rules.md` | How cards are written (length, types, how many) |
@@ -857,8 +962,9 @@ developing, run `pip install textual-dev` and then `textual run --dev selforg.ap
 |---|---|
 | `selforg` is not recognized | Activate the venv (`.venv\Scripts\Activate.ps1`) or install with pipx |
 | Shortcuts type letters instead | You're in an input box or the editor. Press `Esc` first, or click the toolbar button. |
+| `Ctrl+Shift+↑/↓` scrolls the terminal instead of selecting | Windows Terminal uses those keys for scrolling. In Windows Terminal Settings → Actions, remove "Scroll up/down" from `Ctrl+Shift+↑/↓`, or select with `Shift+↑/↓` instead. |
 | Clicks do nothing | Some terminals need mouse reporting turned on. Windows Terminal and the VS Code terminal work out of the box. |
-| Accidentally deleted a note | Look in the vault's `.trash` folder and move it back |
+| Accidentally deleted a note | Notes → **Trash** → select it → **Restore**. If you already emptied the trash, check the Windows Recycle Bin, then the OneDrive recycle bin at onedrive.com. |
 | Study: "Claude Code wasn't found" | Install Claude Code, run `claude` once in a terminal to log in, then restart SelfOrg |
 | Study: generation failed | The notification says why: e.g. not logged in, or a usage limit reached. Try again later or with a smaller note. |
 | Cheat sheet shows "Doesn't fit" | Edit its text to trim (Study → Edit), raise `sides`, or choose a bigger format, then Rebuild |

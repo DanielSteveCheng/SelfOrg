@@ -14,12 +14,22 @@ tools. README.md is the user-facing manual.
 - **Everything must be usable with both mouse and keyboard.** Each view has a `Toolbar` of
   `(label, action, tooltip)` buttons (`screens/toolbar.py`) that call the same `action_*` methods as the key bindings.
 - Plain-letter key bindings only work outside text inputs. Hide them with `check_action` while an editor has focus.
-- The note editor (TextArea) already uses `ctrl+a/e/k/u/w/d`. Don't bind those.
+- The note editor (TextArea) already uses `ctrl+e/k/u/w/d`. Don't bind those. `NoteEditor` deliberately rebinds
+  `ctrl+a` to Select all (TextArea's default is line start) and adds `ctrl(+shift)+up/down` (line by line) and `ctrl(+shift)+home/end`.
+- The note editor is `screens/note_editor.py` (`NoteEditor(TextArea)`): formatting keys, list continuation and Tab nesting.
+  Its live preview uses `screens/live_preview.py`'s `conceal(raw)`, which **must return text exactly as long as the
+  raw line** (pad with spaces), plus a visual-to-raw column map for clicks. `get_line` returns the concealed Text for
+  non-cursor lines, and `_Highlights` suppresses the syntax highlights for that row.
+  Centered titles, tables and rules may use the full width: `NoteEditor.render_line` redraws those rows *after*
+  layout (only single-row, non-edited lines) using `centered_heading` / `render_table` / `rule_line`, and
+  `_wide_maps` maps the mouse column back to the raw column.
 - Switching tabs must move focus into the new pane immediately (see `SelfOrgApp._focus_pane`).
   Otherwise Textual refocuses a widget in the hidden pane and flips back to it.
 - The vault is synced across computers (OneDrive): plain files only, atomic writes (write `.tmp` then replace),
   never a shared database. Names starting with `.` or `_` are reserved for the app (`_tasks`, `.trash`).
-- Deleting moves items to `.trash`. Never permanently delete user data.
+- Deleting moves items to `.trash` (`Vault.trash`, which records each item's original path in `.trash/_index.json`).
+  Never permanently delete user data: the Trash window (`screens/trash.py`) restores items or sends them to the OS
+  Recycle Bin via `send2trash` (`Vault.empty_trash`). Tests monkeypatch `send2trash.send2trash`.
 - Claude features call headless Claude Code (`claude -p`), not the Anthropic API (the user wants no API costs).
 - Keep README.md up to date whenever keys, buttons, settings or features change.
 
@@ -79,6 +89,11 @@ Knowledge web (done 2026-11-10): `core/graph.py` builds the graph (pure data and
 with a random token. Browser clicks POST /open, which reaches `app.navigate_to(kind, path)`. Sample data:
 `core/sample_data.py` (`--sample-data` / `--remove-sample-data`, tracked in `_sample_data.json`, never overwrites).
 The user's real vault currently contains the sample data.
+
+Learn materials: users can add slides, PDFs and docs per skill (`Learn/<topic>/materials/`, extracted text cached
+in `materials/_text/`). Extraction is in `core/materials.py` (pypdf, python-pptx, python-docx; it keeps
+`--- Slide n ---` / `--- Page n ---` markers). `learn.make_path(files=…)`, `rebuild_path` and `ask_tutor` append
+the materials (budget `MATERIALS_BUDGET`). The UI is `FilePickerDialog` (drag-drop / paste / browse) in `screens/learn.py`.
 
 Learn tab: `core/learn.py` (paths in `Learn/<topic>/path.md`, chat log `chat.md`, `export_skill` writes
 `~/.claude/skills/learn-<slug>/SKILL.md`, which points at the same path.md). UI: `screens/learn.py`.

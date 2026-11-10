@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
 
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -11,12 +12,13 @@ from textual.timer import Timer
 from textual.widgets import ContentSwitcher, DirectoryTree, Markdown, Static, TextArea
 
 from selforg.core.vault import TEXT_EXTS, Vault, VaultError, is_hidden, wikilinks_to_markdown
+from selforg.screens.note_editor import NoteEditor
 from selforg.screens.dialogs import ConfirmDialog, PromptDialog, SearchDialog
 from selforg.screens.toolbar import Toolbar, ToolbarHost
 
 AUTOSAVE_SECONDS = 1.0
 # Plain-letter actions only make sense outside the editor (where letters type text).
-_TREE_ACTIONS = {"new_note", "new_folder", "rename", "trash", "make_guide", "make_cards", "make_sheet"}
+_TREE_ACTIONS = {"new_note", "new_folder", "rename", "trash", "make_guide", "make_cards", "make_sheet", "show_trash"}
 
 
 class NoteTree(DirectoryTree):
@@ -32,6 +34,7 @@ class NotesView(ToolbarHost, Vertical):
         Binding("x,delete", "trash", "Delete"),
         Binding("ctrl+f,slash", "search", "Search"),
         Binding("g", "make_guide", "Study guide"),
+        Binding("t", "show_trash", "Trash"),
         Binding("c", "make_cards", "Flashcards"),
         Binding("s", "make_sheet", "Cheat sheet"),
         Binding("ctrl+r", "toggle_preview", "Preview"),
@@ -47,7 +50,15 @@ class NotesView(ToolbarHost, Vertical):
     NotesView #note-path { padding: 0 1; background: $panel; color: $text-muted; }
     NotesView #empty { padding: 2 4; color: $text-muted; }
     NotesView TextArea { border: none; }
+    NotesView NoteEditor { padding: 1 3; }  /* standard page margins, like the rendered preview */
+    NotesView #fmt-bar { margin: 0; padding: 0 1; background: $panel; height: 1; }
     NotesView #preview { padding: 0 2; }
+    NotesView #organize-panel { width: 1fr; border-left: solid $accent; display: none; }
+    NotesView #organize-panel.open { display: block; }
+    NotesView #org-title { padding: 0 1; background: $accent 30%; text-style: bold; }
+    NotesView #org-bar { margin: 0; padding: 0 1; background: $panel; height: 1; }
+    NotesView #org-status { padding: 1 2; color: $text-muted; height: auto; }
+    NotesView #org-scroll { padding: 0 2; }
     """
 
     def __init__(self, vault: Vault, **kwargs):
@@ -55,6 +66,9 @@ class NotesView(ToolbarHost, Vertical):
         self.vault = vault
         self.current: Path | None = None
         self.loaded_text = ""
+        self.organize_for: Path | None = None  # note the organize preview belongs to
+        self.organize_source = ""  # the note text Claude was given
+        self.organize_result = ""  # Claude's version
         self.loaded_mtime = 0.0
         self.preview_mode = False
         self._save_timer: Timer | None = None
@@ -64,11 +78,13 @@ class NotesView(ToolbarHost, Vertical):
             ("+ Note", "new_note", "New note in the selected folder (n)"),
             ("+ Folder", "new_folder", "New folder in the selected folder (f)"),
             ("Rename/Move", "rename", "Rename or move the selected item (r)"),
-            ("Delete", "trash", "Move the selected item to .trash (x)"),
+            ("Delete", "trash", "Move the selected item to the trash (x)"),
+            ("Trash", "show_trash", "See deleted items: restore them or send them to the Recycle Bin (t)"),
             ("Search", "search", "Search all notes (ctrl+f or /)"),
             ("Guide", "make_guide", "Claude: make a study guide from the selected note or folder (g)"),
             ("Cards", "make_cards", "Claude: make flashcards from the selected note or folder (c)"),
             ("Sheet", "make_sheet", "Claude: make a printable cheat sheet from the selected note or folder (s)"),
+            ("Organize", "organize", "Claude: tidy up the open note (headings, bullets, bold terms). Shows a preview first"),
             None,
             ("Edit/Preview", "toggle_preview", "Switch between editing and rendered preview (ctrl+r)"),
             ("Save", "save", "Save now (ctrl+s); notes also autosave"),
@@ -77,6 +93,20 @@ class NotesView(ToolbarHost, Vertical):
             yield NoteTree(self.vault.root)
             with Vertical(id="note-pane"):
                 yield Static("", id="note-path")
+                yield Toolbar(
+                    ("↶ Undo", "fmt('undo')", "Undo (Ctrl+Z)"),
+                    ("↷ Redo", "fmt('redo')", "Redo (Ctrl+Y)"),
+                    ("B", "fmt('bold')", "Bold (Ctrl+B): select text first, or click and type"),
+                    ("I", "fmt('italic')", "Italic (Ctrl+T)"),
+                    ("• List", "fmt('bullets')", "Bullet list on/off (Ctrl+L). Enter adds the next bullet"),
+                    ("1. List", "fmt('numbers')", "Numbered list on/off"),
+                    ("→ Indent", "fmt('indent')", "Indent / nest a bullet (Tab)"),
+                    ("← Outdent", "fmt('outdent')", "Outdent (Shift+Tab)"),
+                    ("Heading", "fmt('heading')", "Make the line a heading: click again for smaller, a 4th time to undo"),
+                    None,
+                    ("Live", "fmt('live')", "Live preview on/off: hide Markdown symbols on lines you're not editing"),
+                    id="fmt-bar",
+                )
                 with ContentSwitcher(initial="empty"):
                     yield Static(
                         "Click a note in the tree to open it.\n\n"
@@ -86,9 +116,25 @@ class NotesView(ToolbarHost, Vertical):
                         "In preview, click [[wikilinks]] to jump between notes.",
                         id="empty",
                     )
-                    yield TextArea(id="editor", language="markdown", soft_wrap=True, theme="vscode_dark")
+                    yield NoteEditor(id="editor")
                     with VerticalScroll(id="preview"):
-                        yield Markdown(open_links=False)
+                        yield Markdown(open_links=False, id="note-md")
+            with Vertical(id="organize-panel"):
+                yield Static("Organized by Claude", id="org-title")
+                yield Toolbar(
+                    ("✓ Accept", "organize_accept", "Replace this note with Claude's version (undo with Ctrl+Z)"),
+                    ("Save as new", "organize_save_new", "Keep your note; save Claude's version as a new note next to it"),
+                    ("↻ Try again", "organize_retry", "Ask Claude for another version"),
+                    None,
+                    ("✕ Close", "organize_close", "Discard Claude's version"),
+                    id="org-bar",
+                )
+                yield Static("", id="org-status")
+                with VerticalScroll(id="org-scroll"):
+                    yield Markdown(open_links=False, id="org-md")
+
+    def on_mount(self) -> None:
+        self.query_one("#fmt-bar").display = False  # shown once a note is open
 
     # ---- helpers ----------------------------------------------------------
 
@@ -126,8 +172,11 @@ class NotesView(ToolbarHost, Vertical):
 
     async def open_note(self, path: Path, line: int | None = None) -> None:
         self.save_now()
+        if self.organize_for is not None and self.organize_for != path:
+            self._close_organize()  # the preview belongs to the note we're leaving
         if path.suffix.lower() not in TEXT_EXTS:
-            self.app.notify(f"Can't edit {path.suffix} files here yet", severity="warning")
+            self.app.open_url(path.as_uri())  # PDFs, slides, images: open in their usual app
+            self.app.notify(f"Opened {path.name} in its default app", timeout=3)
             return
         text = path.read_text(encoding="utf-8", errors="replace")
         self.current = path
@@ -138,11 +187,19 @@ class NotesView(ToolbarHost, Vertical):
             self.editor.move_cursor((line, 0), center=True)
         await self._show_mode()
 
+    def action_fmt(self, kind: str) -> None:
+        """Formatting toolbar buttons (the editor has the same keys)."""
+        if self.current is None or self.preview_mode:
+            self.app.notify("Open a note in edit mode to format text.", severity="warning", timeout=3)
+            return
+        self.query_one(NoteEditor).format(kind)
+
     def close_note(self) -> None:
         self.current = None
         self.loaded_text = ""
         self.editor.load_text("")
         self.query_one(ContentSwitcher).current = "empty"
+        self.query_one("#fmt-bar").display = False
         self._update_title()
 
     def save_now(self) -> None:
@@ -172,8 +229,9 @@ class NotesView(ToolbarHost, Vertical):
         if self.current is None:
             return
         switcher = self.query_one(ContentSwitcher)
+        self.query_one("#fmt-bar").display = not self.preview_mode
         if self.preview_mode:
-            await self.query_one(Markdown).update(wikilinks_to_markdown(self.editor.text))
+            await self.query_one("#note-md", Markdown).update(wikilinks_to_markdown(self.editor.text))
             switcher.current = "preview"
             self.query_one("#preview").focus()
         else:
@@ -329,6 +387,120 @@ class NotesView(ToolbarHost, Vertical):
     def action_make_sheet(self) -> None:
         if target := self._study_target():
             self.app.query_one("StudyView").action_new(target, kind="sheet")  # asks for format & sides
+
+    def action_show_trash(self) -> None:
+        from selforg.screens.trash import TrashScreen
+
+        def done(changed: bool | None) -> None:
+            if changed:
+                self.app.refresh_views()
+
+        self.save_now()
+        self.app.push_screen(TrashScreen(self.vault), done)
+
+    # ---- organize (Claude tidies the open note) ----------------------------
+
+    def action_organize(self) -> None:
+        if self.current is None:
+            self.app.notify("Open a note first, then click Organize.", severity="warning")
+            return
+        self.save_now()
+        self.organize_for = self.current
+        self.organize_source = self.editor.text
+        self.organize_result = ""
+        self.query_one("#organize-panel").add_class("open")
+        self.query_one("#org-title", Static).update(f"Organized by Claude · {self.current.stem}")
+        self.query_one("#org-bar").display = False
+        self.query_one("#org-status", Static).update("⏳ Claude is organizing your note… (usually 15–40 seconds)")
+        self.call_after_refresh(self.query_one("#org-md", Markdown).update, "")
+        self._organize(self.current, self.organize_source)
+
+    @work(thread=True, exclusive=True, group="organize")
+    def _organize(self, path: Path, text: str) -> None:
+        from selforg.core import claude, study
+        try:
+            result, error = study.organize_note(text, self._model()), None
+        except (claude.ClaudeError, study.StudyError, OSError) as err:
+            result, error = None, str(err)
+        self.app.call_from_thread(self._organized, path, result, error)
+
+    def _model(self) -> str:
+        config = getattr(self.app, "config", None)
+        return getattr(config, "claude_model", "sonnet")
+
+    async def _organized(self, path: Path, result: str | None, error: str | None) -> None:
+        if self.organize_for != path:
+            return  # closed, or moved to another note, meanwhile
+        status = self.query_one("#org-status", Static)
+        self.query_one("#org-bar").display = True
+        if error:
+            status.update(f"Couldn't organize: {error}")
+            return
+        self.organize_result = result
+        status.update("Here's Claude's version. Compare it with your note on the left, then "
+                      "Accept, Save as new, Try again, or Close.")
+        await self.query_one("#org-md", Markdown).update(wikilinks_to_markdown(result))
+        self.query_one("#org-scroll").scroll_home(animate=False)
+
+    def action_organize_accept(self) -> None:
+        if not self.organize_result or self.organize_for is None:
+            return
+        if self.current != self.organize_for:
+            self.app.notify("Open that note again to accept its organized version.", severity="warning")
+            return
+
+        def apply(yes: bool | None = True) -> None:
+            if not yes:
+                return
+            doc = self.editor.document
+            end = (len(doc.lines) - 1, len(doc.lines[-1]))
+            self.editor.replace(self.organize_result, (0, 0), end)  # a normal edit, so Ctrl+Z undoes it
+            self.editor.move_cursor((0, 0))
+            self.save_now()
+            self._close_organize()
+            self.editor.focus()
+            self.app.notify("Note replaced with the organized version. Press Ctrl+Z (or ↶ Undo) to go back.",
+                            timeout=6)
+
+        if self.editor.text != self.organize_source:
+            self.app.push_screen(ConfirmDialog(
+                "You've edited this note since asking Claude. Replace it anyway? "
+                "(Ctrl+Z can still undo it.)"), apply)
+        else:
+            apply()
+
+    async def action_organize_save_new(self) -> None:
+        if not self.organize_result or self.organize_for is None:
+            return
+        src = self.organize_for
+        dest = src.with_name(f"{src.stem} (organized){src.suffix}")
+        n = 2
+        while dest.exists():
+            dest = src.with_name(f"{src.stem} (organized {n}){src.suffix}")
+            n += 1
+        dest.write_text(self.organize_result, encoding="utf-8")
+        self._close_organize()
+        await self.tree.reload()
+        await self.open_note(dest)
+        self.app.notify(f"Saved as {self.vault.rel(dest)}. Your original note is unchanged.", timeout=6)
+
+    def action_organize_retry(self) -> None:
+        if self.organize_for is None:
+            return
+        if self.current != self.organize_for:
+            self._close_organize()
+            return
+        self.action_organize()
+
+    def action_organize_close(self) -> None:
+        self._close_organize()
+        if self.current:
+            self.editor.focus()
+
+    def _close_organize(self) -> None:
+        self.organize_for = None
+        self.organize_result = ""
+        self.query_one("#organize-panel").remove_class("open")
 
     def action_search(self) -> None:
         async def done(result: tuple | None) -> None:

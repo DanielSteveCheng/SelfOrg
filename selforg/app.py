@@ -68,6 +68,19 @@ class SelfOrgApp(App):
         targets = self.query_one(f"#{tab}", TabPane).query("MapCanvas, ListView, Tree, DataTable")
         (targets.first() if targets else self.query_one(TabbedContent).query_one(Tabs)).focus()
 
+    def refresh_views(self) -> None:
+        """Re-read the vault everywhere (after a restore, emptying the trash, etc.)."""
+        for notes in self.query(NotesView):
+            notes.tree.reload()
+            if notes.current and not notes.current.exists():
+                notes.close_note()
+        for study in self.query(StudyView):
+            study.reload()
+        for learn_view in self.query(LearnView):
+            self.call_later(learn_view.reload)
+        for map_view in self.query(MapView):
+            map_view.rebuild()
+
     def navigate_to(self, kind: str, path: Path, label: str = "") -> None:
         """Jump to an item in the tab that owns it (used by the knowledge web)."""
         if kind in ("note", "guide"):

@@ -258,7 +258,7 @@ async def main():
 
         await pilot.click(btn(app, "trash")); await pilot.pause()
         await pilot.click("#yes"); await pilot.pause(); await pilot.pause()
-        trashed = list((vault / ".trash").glob("*")) if (vault / ".trash").exists() else []
+        trashed = [p for p in (vault / ".trash").glob("*") if p.name != "_index.json"] if (vault / ".trash").exists() else []
         check(f"delete via Yes button ({[t.name for t in trashed]})", len(trashed) == 1)
 
         # unsaved edit survives quit

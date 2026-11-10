@@ -24,6 +24,15 @@ of the results. Fit the total into their time budget.)
 ## Common mistakes
 3–6 bullets.
 
+If the request includes **the student's own materials** (slides, PDFs, documents, notes):
+- Build the path around them. Follow their order and use their terms and definitions.
+- Point Learn steps at exact places: "Learn: read *Lecture 3.pptx*, slides 4–9 (hash
+  functions)" or "*Chapter 2.pdf*, pages 12–15". Use the `--- Slide n ---` / `--- Page n ---`
+  markers to get the numbers right.
+- Base Do and Check steps on their content: exercises and questions about what's in the files.
+- Add outside free resources only to fill gaps the materials don't cover, and say that's why.
+- In "How this works", say briefly which files the path is built on.
+
 Rules: be specific (exact commands, chords, recipes, terms) instead of generic advice. Every
 module needs at least one Do and one Check item as `- [ ]` checkboxes. Output only the
 Markdown, with no preamble.
