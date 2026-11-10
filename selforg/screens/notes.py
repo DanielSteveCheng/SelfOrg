@@ -16,7 +16,7 @@ from selforg.screens.toolbar import Toolbar, ToolbarHost
 
 AUTOSAVE_SECONDS = 1.0
 # Plain-letter actions only make sense outside the editor (where letters type text).
-_TREE_ACTIONS = {"new_note", "new_folder", "rename", "trash"}
+_TREE_ACTIONS = {"new_note", "new_folder", "rename", "trash", "make_guide", "make_cards", "make_sheet"}
 
 
 class NoteTree(DirectoryTree):
@@ -31,6 +31,9 @@ class NotesView(ToolbarHost, Vertical):
         Binding("r", "rename", "Rename/move"),
         Binding("x,delete", "trash", "Delete"),
         Binding("ctrl+f,slash", "search", "Search"),
+        Binding("g", "make_guide", "Study guide"),
+        Binding("c", "make_cards", "Flashcards"),
+        Binding("s", "make_sheet", "Cheat sheet"),
         Binding("ctrl+r", "toggle_preview", "Preview"),
         Binding("ctrl+s", "save", "Save"),
         Binding("escape", "focus_tree", "Back to tree", show=False),
@@ -63,6 +66,9 @@ class NotesView(ToolbarHost, Vertical):
             ("Rename/Move", "rename", "Rename or move the selected item (r)"),
             ("Delete", "trash", "Move the selected item to .trash (x)"),
             ("Search", "search", "Search all notes (ctrl+f or /)"),
+            ("Guide", "make_guide", "Claude: make a study guide from the selected note or folder (g)"),
+            ("Cards", "make_cards", "Claude: make flashcards from the selected note or folder (c)"),
+            ("Sheet", "make_sheet", "Claude: make a printable cheat sheet from the selected note or folder (s)"),
             None,
             ("Edit/Preview", "toggle_preview", "Switch between editing and rendered preview (ctrl+r)"),
             ("Save", "save", "Save now (ctrl+s); notes also autosave"),
@@ -301,6 +307,28 @@ class NotesView(ToolbarHost, Vertical):
 
         kind = "folder and everything in it" if path.is_dir() else "note"
         self.app.push_screen(ConfirmDialog(f"Delete {kind} '{self.vault.rel(path)}'?"), done)
+
+    # ---- study material (Claude) ------------------------------------------
+
+    def _study_target(self) -> Path | None:
+        target = self.selected_path()
+        if target is None:
+            self.app.notify("Select a note or folder in the tree first.", severity="warning")
+        else:
+            self.save_now()
+        return target
+
+    def action_make_guide(self) -> None:
+        if target := self._study_target():
+            self.app.query_one("StudyView").start_generation("guide", target)
+
+    def action_make_cards(self) -> None:
+        if target := self._study_target():
+            self.app.query_one("StudyView").start_generation("cards", target)
+
+    def action_make_sheet(self) -> None:
+        if target := self._study_target():
+            self.app.query_one("StudyView").action_new(target, kind="sheet")  # asks for format & sides
 
     def action_search(self) -> None:
         async def done(result: tuple | None) -> None:

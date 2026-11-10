@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SelfOrg · Knowledge web</title>
+<script src="https://cdn.jsdelivr.net/npm/3d-force-graph@1.74.0/dist/3d-force-graph.min.js"></script>
+<style>
+  :root { --bg: #0b0e14; --panel: rgba(20, 24, 33, .92); --text: #e6e9ef; --muted: #8b93a3; --accent: #7aa2f7; --border: #2c3442; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
+  #graph { position: fixed; inset: 0; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; backdrop-filter: blur(6px); }
+  #top { top: 14px; left: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; max-width: calc(100% - 28px); }
+  #top b { font-size: 15px; margin-right: 6px; }
+  input, button { font: inherit; color: var(--text); background: #171b23; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.on { background: var(--accent); color: #0b0e14; border-color: var(--accent); }
+  #legend { bottom: 14px; left: 14px; font-size: 13px; }
+  #legend span { display: inline-block; margin-right: 12px; }
+  #legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  #info { top: 70px; right: 14px; width: 300px; max-height: calc(100% - 100px); overflow: auto; display: none; }
+  #info h2 { font-size: 16px; margin: 0 0 2px; }
+  #info .kind { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  #info ul { list-style: none; padding: 0; margin: 10px 0 0; }
+  #info li { padding: 5px 8px; border-radius: 6px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+  #info li:hover { background: #222838; }
+  #info li small { color: var(--muted); margin-left: auto; font-size: 11px; }
+  #toast { position: fixed; bottom: 18px; right: 18px; background: #1f6f43; color: #fff; padding: 10px 14px; border-radius: 10px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  #help { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="graph"></div>
+<div class="panel" id="top">
+  <b>Knowledge web</b>
+  <input id="search" placeholder="Find…  (Enter)" size="18">
+  <button id="folders" class="on" title="Show folder hubs">Folders</button>
+  <button id="reload" title="Rebuild from the vault">Reload</button>
+  <span id="help">Click a node to fly to it and open it in SelfOrg · drag to rotate · scroll to zoom</span>
+</div>
+<div class="panel" id="legend"></div>
+<div class="panel" id="info"></div>
+<div id="toast"></div>
+
+<script>
+const TOKEN = new URLSearchParams(location.search).get("t") || "";
+const COLORS = { note: "#7aa2f7", folder: "#8b93a3", guide: "#9ece6a", cards: "#e0af68", sheet: "#bb9af7", learn: "#f7768e" };
+const NAMES = { note: "Note", folder: "Folder", guide: "Study guide", cards: "Flashcards", sheet: "Cheat sheet", learn: "Learn skill" };
+const LINK_COLORS = { link: "#5a7bd8", folder: "#4a5160", source: "#c49a3c", topic: "#d0566e" };
+const OPENS = { note: "Notes", guide: "Notes", folder: "Notes", cards: "Study", sheet: "Study", learn: "Learn" };
+let full = { nodes: [], links: [] }, showFolders = true, selected = null, fitted = false;
+const highlight = new Set(), highlightLinks = new Set();
+
+document.getElementById("legend").innerHTML = Object.entries(COLORS)
+  .map(([k, c]) => `<span><i style="background:${c}"></i>${NAMES[k]}</span>`).join("");
+
+const Graph = ForceGraph3D()(document.getElementById("graph"))
+  .backgroundColor("#0b0e14")
+  .nodeId("id")
+  .nodeLabel(n => `<div style="padding:4px 6px;background:#171b23;border-radius:6px"><b>${esc(n.label)}</b><br><span style="color:#8b93a3">${NAMES[n.kind]}</span></div>`)
+  .nodeColor(n => highlight.size && !highlight.has(n.id) ? "rgba(90,95,110,0.35)" : COLORS[n.kind])
+  .nodeVal(n => (n.kind === "folder" ? 3 : 2) + Math.min(n.degree || 0, 8))
+  .nodeOpacity(0.95)
+  .linkColor(l => highlightLinks.has(l) ? "#ffffff" : LINK_COLORS[l.kind])
+  .linkOpacity(0.55)
+  .linkWidth(l => highlightLinks.has(l) ? 2.2 : (l.kind === "link" ? 1 : 0.4))
+  .linkDirectionalParticles(l => highlightLinks.has(l) ? 3 : 0)
+  .linkDirectionalParticleWidth(2)
+  .onNodeHover(n => { document.body.style.cursor = n ? "pointer" : ""; })
+  .onNodeClick(n => focusNode(n, true))
+  .showNavInfo(false)
+  .cooldownTime(5000)  // stop the layout after 5 s, then fit it to the window (onEngineStop)
+  .onEngineStop(() => { if (!fitted) { fitted = true; Graph.zoomToFit(600, 60); } })
+  .onBackgroundClick(() => { selected = null; highlight.clear(); highlightLinks.clear(); refreshStyles(); info.style.display = "none"; });
+
+// Spread nodes out a bit more than the defaults so labels and links are easier to follow.
+Graph.d3Force("charge").strength(-90);
+Graph.d3Force("link").distance(l => (l.kind === "folder" ? 40 : 28));
+
+const info = document.getElementById("info");
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function idOf(x) { return typeof x === "object" ? x.id : x; }
+function refreshStyles() { Graph.nodeColor(Graph.nodeColor()).linkColor(Graph.linkColor()).linkWidth(Graph.linkWidth()).linkDirectionalParticles(Graph.linkDirectionalParticles()); }
+
+function neighborsOf(node) {
+  const { links, nodes } = Graph.graphData();
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const out = [];
+  links.forEach(l => {
+    const a = idOf(l.source), b = idOf(l.target);
+    if (a === node.id) out.push([byId.get(b), l]); else if (b === node.id) out.push([byId.get(a), l]);
+  });
+  return out.filter(([n]) => n);
+}
+
+function focusNode(node, open) {
+  selected = node;
+  highlight.clear(); highlightLinks.clear();
+  highlight.add(node.id);
+  const nbs = neighborsOf(node);
+  nbs.forEach(([n, l]) => { highlight.add(n.id); highlightLinks.add(l); });
+  refreshStyles();
+  const dist = 90, r = 1 + dist / Math.hypot(node.x || 1, node.y || 1, node.z || 1);
+  Graph.cameraPosition({ x: (node.x || 1) * r, y: (node.y || 1) * r, z: (node.z || 1) * r }, node, 1200);
+  info.style.display = "block";
+  info.innerHTML = `<div class="kind" style="color:${COLORS[node.kind]}">${NAMES[node.kind]}</div>
+    <h2>${esc(node.label)}</h2>
+    <button id="openBtn">Open in SelfOrg (${OPENS[node.kind]} tab)</button>
+    <ul>${nbs.map(([n, l]) => `<li data-id="${esc(n.id)}"><span style="color:${COLORS[n.kind]}">●</span>${esc(n.label)}<small>${l.kind}</small></li>`).join("")
+      || '<li style="cursor:default;color:#8b93a3">No connections</li>'}</ul>`;
+  document.getElementById("openBtn").onclick = () => openInApp(node);
+  info.querySelectorAll("li[data-id]").forEach(li => li.onclick = () => {
+    const n = Graph.graphData().nodes.find(x => x.id === li.dataset.id);
+    if (n) focusNode(n, true);
+  });
+  if (open) openInApp(node);
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+async function openInApp(node) {
+  try {
+    const r = await fetch(`/open?t=${encodeURIComponent(TOKEN)}`, { method: "POST", body: JSON.stringify({ id: node.id }) });
+    toast(r.ok ? `Opened “${node.label}” in SelfOrg (${OPENS[node.kind]} tab)` : "SelfOrg didn't respond");
+  } catch (e) { toast("SelfOrg isn't running. Reopen the 3D view from the Map tab"); }
+}
+
+function applyData() {
+  const nodes = full.nodes.filter(n => showFolders || n.kind !== "folder").map(n => ({ ...n }));
+  const keep = new Set(nodes.map(n => n.id));
+  const links = full.links.filter(l => keep.has(l.source) && keep.has(l.target)).map(l => ({ ...l }));
+  highlight.clear(); highlightLinks.clear(); info.style.display = "none";
+  fitted = false;  // re-fit the camera once the new layout settles
+  Graph.graphData({ nodes, links });
+}
+
+async function load() {
+  const r = await fetch(`/graph.json?t=${encodeURIComponent(TOKEN)}`);
+  full = await r.json();
+  applyData();
+}
+
+document.getElementById("folders").onclick = (e) => { showFolders = !showFolders; e.target.classList.toggle("on", showFolders); applyData(); };
+document.getElementById("reload").onclick = () => load().then(() => toast("Reloaded from your vault"));
+document.getElementById("search").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const q = e.target.value.trim().toLowerCase();
+  const n = Graph.graphData().nodes.find(x => x.label.toLowerCase().includes(q));
+  if (n) focusNode(n, false); else toast("No match");
+});
+window.addEventListener("resize", () => Graph.width(innerWidth).height(innerHeight));
+load();
+</script>
+</body>
+</html>

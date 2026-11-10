@@ -1,5 +1,6 @@
 """End-to-end UI test: drives the app headlessly with clicks and keys."""
 import asyncio
+import json
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -15,9 +16,10 @@ from selforg.core import radar, state, stocks, weather
 from selforg.core.stocks import Quote
 from selforg.core.weather import Weather
 from selforg.screens.greeting import GreetingHeader, RadarView
-from textual.widgets import Label, ListView, Select
+from textual.widgets import DataTable, Label, ListView, Select
 
 from selforg.screens.calendar_panel import CalendarPanel, DayCell, EventDialog, EventRow, RepeatDeleteDialog
+from selforg.screens.calendar_timegrid import EventBlock, SlotFiller
 from selforg.screens.stocks_panel import StocksPanel
 from selforg.screens.task_panel import CheckBox, TaskPanel, TaskRow
 
@@ -94,9 +96,16 @@ async def main():
         if tomorrow.month != date.today().month:  # keep the cell on the visible grid
             tomorrow = date.today() - timedelta(days=1)
         cell = next(c for c in app.query(DayCell) if c.day == tomorrow)
-        await pilot.click(cell); await pilot.pause()
-        check("click day selects it", cell.has_class("selected") and app.query_one(TaskPanel).day == tomorrow)
+        await pilot.click(cell); await pilot.pause(); await pilot.pause()
+        cal = app.query_one(CalendarPanel)
+        check("click day selects it", cal.mode == "month" and cell.has_class("selected")
+              and app.query_one(TaskPanel).day == tomorrow)
         check("task list follows calendar", "0/0" in str(app.query_one("#day-title").render()))
+        await pilot.pause(0.6)
+        await pilot.double_click(cell); await pilot.pause(); await pilot.pause()
+        check("double-click day opens day view", cal.mode == "day" and cal.day == tomorrow)
+        await pilot.click(btn(app, "set_view('month')")); await pilot.pause()
+        check("month button returns", cal.mode == "month" and cell.has_class("selected"))
 
         await pilot.click(btn(app, "new_event")); await pilot.pause()
         app.screen.query_one("#title", Input).value = "CS201 lecture"
@@ -123,6 +132,41 @@ async def main():
         await pilot.double_click(app.query_one(EventRow)); await pilot.pause()
         check("double-click event opens editor", isinstance(app.screen, EventDialog))
         await pilot.click("#cancel"); await pilot.pause()
+
+        # ---- week / day time grid ----
+        await pilot.click(btn(app, "set_view('week')")); await pilot.pause(); await pilot.pause()
+        blocks = list(app.query(EventBlock))
+        check("week view: 7 days + event block", cal.mode == "week" and len(app.query(".day-col")) == 7
+              and [b.event_item.title for b in blocks] == ["CS201 lecture"] and blocks[0].rows == 2)
+        check("view button highlighted", btn(app, "set_view('week')").has_class("active"))
+        await pilot.click(blocks[0]); await pilot.pause()
+        check("click block opens editor w/ delete", isinstance(app.screen, EventDialog)
+              and len(app.screen.query("#delete")) == 1)
+        await pilot.click("#cancel"); await pilot.pause(0.6)
+        # week: click a column selects that day, double-click opens it
+        other = next(d for d in (tomorrow - timedelta(days=1), tomorrow + timedelta(days=1))
+                     if d in [f.day for f in app.query(SlotFiller)])
+        visible = lambda f: f.day == other and f.start <= 30 < f.start + f.rows  # noqa: E731  (15:00, on screen)
+        col_filler = next(f for f in app.query(SlotFiller) if visible(f))
+        await pilot.click(col_filler, offset=(1, 30 - col_filler.start)); await pilot.pause(); await pilot.pause()
+        check("week click selects day", cal.mode == "week" and cal.day == other)
+        await pilot.pause(0.6)
+        col_filler = next(f for f in app.query(SlotFiller) if visible(f))
+        await pilot.double_click(col_filler, offset=(1, 30 - col_filler.start)); await pilot.pause(); await pilot.pause()
+        check("week double-click opens day", cal.mode == "day" and cal.day == other)
+        # day view: clicking an empty time slot starts an event at that time
+        app.query_one("#tg-scroll").scroll_to(y=16, animate=False); await pilot.pause()  # 8:00 at top
+        filler = next(f for f in app.query(SlotFiller) if f.start <= 18 < f.start + f.rows)
+        await pilot.pause(0.6)
+        await pilot.click(filler, offset=(1, 18 - filler.start)); await pilot.pause()  # the 9:00 row
+        check("click empty slot starts event there", isinstance(app.screen, EventDialog)
+              and app.screen.query_one("#start", Input).value == "09:00"
+              and app.screen.query_one("#end", Input).value == "10:00")
+        await pilot.click("#cancel"); await pilot.pause(0.6)
+        await pilot.press("v"); await pilot.pause(); await pilot.pause()  # day -> week
+        await pilot.press("v"); await pilot.pause(); await pilot.pause()  # week -> month
+        check("v cycles views", cal.mode == "month")
+        await pilot.click(cell); await pilot.pause(); await pilot.pause()  # back to 'tomorrow'
 
         # ---- repeating, colored event ----
         await pilot.pause(0.6)
@@ -264,3 +308,94 @@ async def dev_main():
 
 def test_dev_mode_animation_preview():
     asyncio.run(dev_main())
+
+
+async def study_main():
+    from selforg.core import claude as claude_mod
+    from selforg.screens.study import GenerateDialog, ReviewPanel, StudyView
+
+    stocks.fetch_quote = fake_quote
+    weather.get_weather = lambda loc, unit: Weather(error="offline")
+    radar.fetch_radar = fake_radar
+    state.STATE_PATH = Path(tempfile.mkdtemp()) / "state.json"
+    calls = []
+
+    def fake_ask(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0):
+        calls.append(prompt)
+        if json_schema:
+            return claude_mod.ClaudeResult("", {"title": "Hashing", "cards": [
+                {"front": "What is a hash table?", "back": "Maps keys to buckets", "hint": "buckets"},
+                {"front": "What is a collision?", "back": "Two keys hash to one bucket"}]})
+        if "cheat sheet" in prompt:
+            return claude_mod.ClaudeResult("---\ntitle: CS201\nformat: index-3x5\nsides: 2\n---\n# Hashing\n**Hash table** – maps keys")
+        return claude_mod.ClaudeResult("# Hashing — Study Guide\n## Overview\nKeys and buckets.")
+
+    claude_mod.ask = fake_ask
+    vault = Path(tempfile.mkdtemp())
+    (vault / "CS201").mkdir()
+    (vault / "CS201" / "lec4.md").write_text("# Hashing\nA hash table maps keys to buckets.", encoding="utf-8")
+    app = SelfOrgApp(Config(vault=vault))
+    async with app.run_test(size=(150, 44)) as pilot:
+        await pilot.pause(0.3)
+        await pilot.press("2"); await pilot.pause()
+        notes = app.query_one(NotesView)
+        notes.tree.focus()
+        for _ in range(6):  # find lec4.md in the tree (expand CS201 first)
+            node = notes.tree.cursor_node
+            if node and node.data and Path(node.data.path).name == "CS201" and not node.is_expanded:
+                await pilot.press("enter"); await pilot.pause()
+            if node and node.data and Path(node.data.path).name == "lec4.md":
+                break
+            await pilot.press("down"); await pilot.pause()
+        check("selected note", notes.selected_path() == vault / "CS201" / "lec4.md")
+        await pilot.click(btn(app, "make_cards")); await pilot.pause(0.5)
+        await pilot.press("g"); await pilot.pause(0.5)  # study guide via key
+        study_view = app.query_one(StudyView)
+        for _ in range(20):
+            if not study_view.jobs:
+                break
+            await pilot.pause(0.2)
+        check("jobs finished", not study_view.jobs and len(calls) == 2)
+        out = vault / "CS201" / "study"
+        check("deck + guide files", (out / "lec4 - flashcards.json").exists() and (out / "lec4 - flashcards.html").exists()
+              and (out / "lec4 - study guide.md").exists())
+        # cheat sheet asks for format first
+        await pilot.press("s"); await pilot.pause()
+        check("sheet dialog", isinstance(app.screen, GenerateDialog) and app.screen.query_one("#sheet-row").display)
+        app.screen.query_one("#format").value = "index-3x5"
+        await pilot.click("#go"); await pilot.pause(0.5)
+        for _ in range(20):
+            if not study_view.jobs:
+                break
+            await pilot.pause(0.2)
+        check("cheat sheet made", (out / "lec4 - cheat sheet.html").exists())
+
+        await pilot.press("3"); await pilot.pause()
+        check("study list", [i.kind for i in study_view.items] == ["cards", "sheet", "guide"]
+              and study_view.items[0].new == 2)
+        study_view.query_one(DataTable).move_cursor(row=0)
+        await pilot.click(btn(app, "review")); await pilot.pause()
+        panel = app.query_one(ReviewPanel)
+        check("review shows front", "hash table" in str(panel.query_one("#rv-front").render()).lower()
+              and not panel.query_one("#rv-rate").display)
+        await pilot.press("space"); await pilot.pause()
+        check("flip shows answer + ratings", "buckets" in str(panel.query_one("#rv-back").render())
+              and panel.query_one("#rv-rate").display and "1 day" in str(panel.query_one("#rate-good").label))
+        await pilot.press("3"); await pilot.pause()  # Good
+        await pilot.press("space"); await pilot.pause()
+        await pilot.click("#rate-again"); await pilot.pause()  # Again -> comes back this session
+        check("again card requeued", panel.current is not None and "collision" in panel.current["front"])
+        await pilot.press("space", "4"); await pilot.pause()  # Easy
+        deck = json.loads((out / "lec4 - flashcards.json").read_text(encoding="utf-8"))
+        intervals = sorted(c["review"]["interval"] for c in deck["cards"])
+        check("reviews saved", intervals == [1, 4] and "Done!" in str(panel.query_one("#rv-progress").render()))
+        check("list shows caught up", study_view.items[0].due == 0 and study_view.items[0].new == 0)
+
+
+def test_study_tab():
+    from selforg.core import claude as claude_mod
+    real_ask = claude_mod.ask
+    try:
+        asyncio.run(study_main())
+    finally:
+        claude_mod.ask = real_ask  # don't leak the fake into other tests

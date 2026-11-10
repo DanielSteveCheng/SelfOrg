@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flashcards</title>
+<!--
+  SelfOrg flashcard deck template (fixed skeleton).
+  build_deck.py replaces everything between DECK_DATA markers below with the deck JSON:
+    {"title": "...", "source": "...", "cards": [{"front": "...", "back": "...", "hint": "..."}]}
+  Opened directly, this file shows a small sample deck.
+-->
+<style>
+  :root {
+    --bg: #0f1218; --panel: #171b23; --card: #1e2430; --card-back: #232b3a;
+    --text: #e6e9ef; --muted: #8b93a3; --accent: #7aa2f7; --star: #f5c542; --border: #2c3442;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f5f8; --panel: #ffffff; --card: #ffffff; --card-back: #f0f4ff;
+      --text: #1d2330; --muted: #626b7d; --accent: #3b63d6; --star: #c99a06; --border: #d9dde6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; align-items: center; padding: 24px 16px 40px;
+  }
+  header { width: 100%; max-width: 760px; margin-bottom: 16px; }
+  h1 { font-size: 1.35rem; margin: 0 0 2px; }
+  .sub { color: var(--muted); font-size: .9rem; }
+  .progress { height: 6px; background: var(--border); border-radius: 3px; margin-top: 12px; overflow: hidden; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .stage { width: 100%; max-width: 760px; perspective: 1400px; }
+  .card {
+    position: relative; width: 100%; min-height: 300px; cursor: pointer;
+    transform-style: preserve-3d; transition: transform .45s cubic-bezier(.2,.7,.2,1);
+  }
+  .card.flipped { transform: rotateY(180deg); }
+  .face {
+    position: absolute; inset: 0; backface-visibility: hidden; border-radius: 16px;
+    border: 1px solid var(--border); background: var(--card); padding: 36px 32px;
+    display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+    box-shadow: 0 10px 30px rgba(0,0,0,.18); overflow-wrap: anywhere; white-space: pre-wrap;
+  }
+  .face.back { transform: rotateY(180deg); background: var(--card-back); }
+  .label { position: absolute; top: 14px; left: 18px; font-size: .75rem; letter-spacing: .08em;
+           text-transform: uppercase; color: var(--muted); }
+  .count { position: absolute; top: 14px; right: 18px; font-size: .8rem; color: var(--muted); }
+  .q { font-size: 1.35rem; font-weight: 600; }
+  .a { font-size: 1.2rem; }
+  .hint { margin-top: 16px; color: var(--muted); font-size: .95rem; font-style: italic; }
+  .star { position: absolute; bottom: 14px; right: 18px; font-size: 1.4rem; color: var(--muted);
+          background: none; border: 0; cursor: pointer; }
+  .star.on { color: var(--star); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; max-width: 760px; }
+  button.btn {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 14px; font: inherit; font-size: .95rem; cursor: pointer;
+  }
+  button.btn:hover { border-color: var(--accent); }
+  button.btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .keys { color: var(--muted); font-size: .8rem; margin-top: 16px; text-align: center; }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px;
+        font: .75rem ui-monospace, monospace; }
+  .empty { color: var(--muted); padding: 60px 0; text-align: center; }
+  @media (max-width: 520px) { .face { padding: 32px 18px; } .q { font-size: 1.15rem; } .a { font-size: 1.05rem; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Flashcards</h1>
+  <div class="sub" id="sub"></div>
+  <div class="progress"><div id="bar"></div></div>
+</header>
+
+<main class="stage">
+  <div class="card" id="card" role="button" tabindex="0" aria-label="Flashcard, click to flip">
+    <div class="face front">
+      <span class="label">Question</span><span class="count" id="count1"></span>
+      <div class="q" id="front"></div>
+      <div class="hint" id="hint" hidden></div>
+      <button class="star" id="star1" title="Star this card (x)" aria-label="Star">★</button>
+    </div>
+    <div class="face back">
+      <span class="label">Answer</span><span class="count" id="count2"></span>
+      <div class="a" id="back"></div>
+      <button class="star" id="star2" title="Star this card (x)" aria-label="Star">★</button>
+    </div>
+  </div>
+  <div class="empty" id="empty" hidden>No starred cards yet. Star cards with <kbd>x</kbd>, or turn off "Starred only".</div>
+</main>
+
+<nav class="controls">
+  <button class="btn" id="prev">← Prev</button>
+  <button class="btn" id="flip">Flip</button>
+  <button class="btn" id="next">Next →</button>
+  <button class="btn" id="hintBtn">Hint</button>
+  <button class="btn" id="shuffle">Shuffle</button>
+  <button class="btn" id="starredOnly">Starred only</button>
+  <button class="btn" id="restart">Restart</button>
+</nav>
+<div class="keys">
+  <kbd>Space</kbd> flip · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>h</kbd> hint · <kbd>x</kbd> star ·
+  <kbd>s</kbd> shuffle · <kbd>f</kbd> starred only · <kbd>r</kbd> restart
+</div>
+
+<script>
+const DECK = /*DECK_DATA*/{"title": "Sample deck", "source": "template preview", "cards": [
+  {"front": "What does this template do?", "back": "Shows a flashcard deck. build_deck.py fills in real cards.", "hint": "Think build step"},
+  {"front": "How do you flip a card?", "back": "Click it or press Space."},
+  {"front": "How do you star a card for later?", "back": "Press x or click the star."}
+]}/*END_DECK_DATA*/;
+
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const cards = (DECK.cards || []).map((c, i) => ({ ...c, _i: i }));
+  const storeKey = "selforg-stars:" + (DECK.title || "deck");
+  let stars = new Set();
+  try { stars = new Set(JSON.parse(localStorage.getItem(storeKey) || "[]")); } catch (e) {}
+  const keyOf = (c) => c.front;
+  let order = cards.slice(), pos = 0, starredOnly = false;
+
+  document.title = DECK.title || "Flashcards";
+  $("title").textContent = DECK.title || "Flashcards";
+  $("sub").textContent = [cards.length + " cards", DECK.source ? "from " + DECK.source : ""].filter(Boolean).join(" · ");
+
+  function view() { return starredOnly ? order.filter((c) => stars.has(keyOf(c))) : order; }
+  function saveStars() { try { localStorage.setItem(storeKey, JSON.stringify([...stars])); } catch (e) {} }
+
+  function render() {
+    const list = view();
+    $("card").hidden = list.length === 0; $("empty").hidden = list.length !== 0;
+    $("starredOnly").classList.toggle("active", starredOnly);
+    if (!list.length) { $("bar").style.width = "0"; return; }
+    pos = Math.max(0, Math.min(pos, list.length - 1));
+    const c = list[pos];
+    $("card").classList.remove("flipped");
+    $("front").textContent = c.front; $("back").textContent = c.back;
+    $("hint").textContent = c.hint ? "Hint: " + c.hint : ""; $("hint").hidden = true;
+    $("hintBtn").disabled = !c.hint;
+    const label = (pos + 1) + " / " + list.length;
+    $("count1").textContent = label; $("count2").textContent = label;
+    const on = stars.has(keyOf(c));
+    ["star1", "star2"].forEach((id) => $(id).classList.toggle("on", on));
+    $("bar").style.width = ((pos + 1) / list.length * 100) + "%";
+  }
+  const flip = () => $("card").classList.toggle("flipped");
+  const go = (d) => { pos += d; const n = view().length; if (pos < 0) pos = n - 1; if (pos >= n) pos = 0; render(); };
+  function toggleStar(e) {
+    if (e) e.stopPropagation();
+    const c = view()[pos]; if (!c) return;
+    const k = keyOf(c); stars.has(k) ? stars.delete(k) : stars.add(k); saveStars(); render();
+  }
+  function shuffle() {
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    pos = 0; render();
+  }
+  const showHint = () => { if ($("hint").textContent) $("hint").hidden = false; };
+
+  $("card").addEventListener("click", flip);
+  $("flip").onclick = flip; $("prev").onclick = () => go(-1); $("next").onclick = () => go(1);
+  $("hintBtn").onclick = showHint; $("shuffle").onclick = shuffle;
+  $("starredOnly").onclick = () => { starredOnly = !starredOnly; pos = 0; render(); };
+  $("restart").onclick = () => { order = cards.slice(); starredOnly = false; pos = 0; render(); };
+  $("star1").onclick = toggleStar; $("star2").onclick = toggleStar;
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === " " || k === "enter") { e.preventDefault(); flip(); }
+    else if (k === "arrowright") go(1);
+    else if (k === "arrowleft") go(-1);
+    else if (k === "x" || k === "*") toggleStar();
+    else if (k === "s") shuffle();
+    else if (k === "h") showHint();
+    else if (k === "f") $("starredOnly").click();
+    else if (k === "r") $("restart").click();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

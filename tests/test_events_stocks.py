@@ -158,3 +158,23 @@ def test_symbols_and_sparkline(tmp_path):
     assert wl.load() == Watchlist.DEFAULT  # created on first use
     wl.save(["NVDA", "TSLA"])
     assert wl.load() == ["NVDA", "TSLA"]
+
+
+def test_timegrid_layout_math():
+    from datetime import time
+    from selforg.screens.calendar_timegrid import (
+        SLOTS, assign_lanes, event_slots, first_visible_slot, overlap_clusters, slot_time, week_days,
+    )
+    lec = make_event("2026-11-10", "Lecture", "09:00", "10:30")
+    grp = make_event("2026-11-10", "Group", "10:00", "11:00")
+    gym = make_event("2026-11-10", "Gym", "12:00", "12:20")
+    noend = make_event("2026-11-10", "Call", "15:00")
+    assert event_slots(lec) == (18, 21) and event_slots(gym) == (24, 25) and event_slots(noend) == (30, 32)
+    assert [[e.title for e, _, _ in lane] for lane in assign_lanes([lec, grp, gym])] == [["Lecture", "Gym"], ["Group"]]
+    # Only the overlapping run is split; Gym gets the full width on its own
+    assert [(s, t, [e.title for e in evs]) for s, t, evs in overlap_clusters([lec, grp, gym])] == [
+        (18, 22, ["Lecture", "Group"]), (24, 25, ["Gym"])]
+    assert slot_time(19) == time(9, 30) and SLOTS == 48
+    assert first_visible_slot([lec], None, []) == 16  # just before 9:00
+    assert first_visible_slot([], None, []) == 14  # 8:00 default (minus 2 rows)
+    assert week_days(date(2026, 11, 11), 6)[0] == date(2026, 11, 8)  # Sunday-start week

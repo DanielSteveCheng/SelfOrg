@@ -8,8 +8,8 @@ Everything you write is stored as plain Markdown files in a **vault** folder. Th
 folder can live in OneDrive (or any synced folder), so the same tasks and notes show
 up on every computer. You can also open the vault in Obsidian.
 
-> **Status:** early development. The **Today** and **Notes** tabs work. Study and Learn
-> are planned (see [Roadmap](#roadmap)).
+> **Status:** early development. All five tabs (**Today**, **Notes**, **Study**, **Learn**, **Map**) work.
+> See the [Roadmap](#roadmap) for what's next.
 
 ---
 
@@ -54,7 +54,34 @@ selforg                 # with the venv active
 python -m selforg       # same thing
 selforg --vault D:\TestVault   # use a different vault for this run only
 selforg --dev                  # dev mode: extra testing tools (see "Weather animations")
+selforg --config               # open this computer's settings file
+selforg --install-skills       # add the flashcards + cheat sheet skills to Claude Code
+selforg --sample-data          # add sample notes, study material and Learn skills to try things out
+selforg --remove-sample-data   # remove exactly what --sample-data added
 ```
+
+### Setting up a second computer (e.g. your laptop)
+
+Your data isn't in the app folder. It lives in your **vault** folder, which syncs through
+OneDrive (see [Using it on multiple computers](#using-it-on-multiple-computers)). So a
+second computer only needs the app plus three quick steps:
+
+1. **Install** the app as above (`git clone` … `pip install -e .`).
+2. **Make sure OneDrive is signed in** with the same account and has finished syncing the
+   `SelfOrg Vault` folder.
+3. **Run `selforg --config`** once to create this computer's settings, then check:
+   - `vault` points at the synced folder. On Windows the default (`OneDrive\SelfOrg Vault`)
+     is usually right. **On a Mac**, OneDrive lives somewhere else, e.g.
+     `vault = "/Users/you/Library/CloudStorage/OneDrive-Personal/SelfOrg Vault"`.
+     If this is wrong, the app starts with an empty vault.
+   - `name = "Daniel"` for the greeting, and optionally `weather_location`.
+4. **For the AI features:** install Claude Code on this computer, run `claude` once to
+   log in, then run `selforg --install-skills` so Claude Code has the flashcard and cheat
+   sheet skills here too.
+
+| Shared through the vault (same on every computer) | Per computer (not synced) |
+|---|---|
+| Notes, tasks, calendar events (including repeats and colors), stock watchlist, study guides, flashcard decks **and your review progress**, cheat sheets, Learn paths and tutor chats, your custom weather animations | `~/.selforg/config.toml` (vault path, name, weather location, units, refresh rates) and `~/.selforg/state.json` (radar on/off, calendar view) |
 
 **Optional: make `selforg` work from any terminal without activating the venv.**
 Install it with [pipx](https://pipx.pypa.io):
@@ -86,8 +113,9 @@ Clicking a button doesn't move the cursor out of the list or editor you were in.
 |---|---|
 | `1` | **Today**: to-do list, calendar and stock tickers |
 | `2` | **Notes**: folder tree and editor |
-| `3` | **Study**: study guides and flashcards *(planned)* |
-| `4` | **Learn**: learning paths and tutor *(planned)* |
+| `3` | **Study**: study guides, flashcards (with spaced-repetition review), cheat sheets |
+| `4` | **Learn**: learning paths for new skills + a tutor chat |
+| `5` | **Map**: the knowledge web connecting everything (2D here, 3D in your browser) |
 | `Ctrl+P` | Command palette (search every command, change theme) |
 | `Ctrl+Q` | Quit (saves any unsaved note first) |
 
@@ -121,6 +149,7 @@ These keys work anywhere on the Today tab (outside text boxes):
 | `{` / `}` | Previous / next month |
 | `t` | Back to today |
 | `c` | New calendar event on the selected day |
+| `v` | Cycle the calendar view: Day → Week → Month |
 | `w` | Show / hide the weather radar |
 
 Each panel also has its own keys, which work when you've clicked into it.
@@ -200,6 +229,30 @@ recent earlier day are copied into it. The old day's file is left unchanged as h
 
 #### Calendar (top right)
 
+The calendar has three views. Switch between them with the **Day · Week · Month**
+buttons at the top right (the current one is highlighted), or press `v` to cycle through
+them. Your choice is remembered. **‹ / ›** move back or forward by a day, week or month
+depending on the view.
+
+| | Month view | Week view | Day view |
+|---|---|---|---|
+| **Click** | Select that day (tasks follow) | Click a day's column or header to select it | Click an empty time to **start a new event** there (1 hour long) |
+| **Double-click** | Open that day's **day view** | Open that day's **day view** | — |
+| **Click an event** | Double-click it in the list under the grid to edit | Click its block to **edit** | Click its block to **edit** |
+
+**Day and week views** work like Google Calendar:
+- Hours run down the left side in half-hour rows. Scroll with the mouse wheel. The view
+  opens just before your first event, or at 8:00.
+- Each event is a **colored block** whose height matches its length. An event without an
+  end time shows as 1 hour.
+- Events that overlap sit **side by side**, but only for the stretch where they actually
+  overlap.
+- A **red line** marks the current time on today's column.
+- **All-day events** appear in a strip at the bottom, labeled "All day · …".
+- Clicking a block opens the edit form, which also has a **Delete** button. Repeating
+  events ask whether to delete just that day or every repeat.
+
+**Month view:**
 - **Click a day** to select it. Today has a soft yellow background, and the selected
   day uses your accent color.
 - Each day cell shows:
@@ -282,6 +335,9 @@ You can edit it straight away, and it **autosaves** one second after you stop ty
 | Rename/Move | `r` | Rename the selected item. Changing its folder part moves it, e.g. `Classes/CS201/lec4`. |
 | Delete | `x` / `Delete` | Move to the vault's `.trash` folder. Nothing is permanently deleted, so you can recover it from there. |
 | Search | `/` or `Ctrl+F` | Search all note names and contents. Click a result, or use ↓ then Enter. |
+| Guide | `g` | Claude makes a **study guide** from the selected note or folder (see [Study](#study)) |
+| Cards | `c` | Claude makes **flashcards** from the selected note or folder |
+| Sheet | `s` | Claude makes a printable **cheat sheet**. You pick the size and sides first. |
 | Edit/Preview | `Ctrl+R` | Switch between editing and the rendered Markdown view |
 | Save | `Ctrl+S` | Save now (normally not needed) |
 
@@ -305,6 +361,170 @@ Folders and files whose names start with `.` or `_` (such as `_tasks` and `.tras
 hidden from the tree because the app uses them internally.
 
 ---
+
+### Study
+
+Claude turns your notes into three kinds of study material. Select a **note** (or a whole
+**folder**, which uses every note inside it) in the Notes tab and click **Guide**,
+**Cards** or **Sheet**. You can also use **+ New** on the Study tab, which lets you
+pick the source there.
+
+Generating runs in the background (usually 30–90 seconds), so you can keep working. The
+Study tab shows "⏳ Making …" while it runs, and you'll get a notification when it's done.
+Everything is saved in a **`study/` folder next to the notes**, e.g.:
+
+```
+Classes/CS201/lec4.md
+Classes/CS201/study/lec4 - study guide.md
+Classes/CS201/study/lec4 - flashcards.json    (the deck + your review progress)
+Classes/CS201/study/lec4 - flashcards.html    (open in a browser to flip through)
+Classes/CS201/study/lec4 - cheat sheet.md     (the sheet's text: edit it like a note)
+Classes/CS201/study/lec4 - cheat sheet.html   (open and print)
+```
+
+| | What you get |
+|---|---|
+| **Study guide** | A Markdown note with an overview, key terms in the notes' wording, processes, tables, formulas, likely exam questions with answers, and "gaps to check". It opens in the Notes tab. |
+| **Flashcards** | One idea per card, specific questions, short answers, optional hints. Review them in the app with spaced repetition, or open the HTML deck in a browser. |
+| **Cheat sheet** | A dense, printable sheet in the format you choose. It keeps your notes' **exact vocabulary and wording**, paraphrasing only to save space. |
+
+**The Study tab** lists everything you've made:
+
+| Button | Key | Action |
+|---|---|---|
+| + New | `n` | Make something new: pick the type and source |
+| Review | `Enter` | Review the selected flashcard deck (see below) |
+| Open | `o` | Decks and cheat sheets open in your browser; guides open in Notes |
+| Edit | `e` | Edit a cheat sheet's or guide's text in the Notes tab |
+| Rebuild | `b` | Rebuild the HTML after you edit a cheat sheet's text (the font re-fits) |
+| Regenerate | `g` | Ask Claude to make it again from the same notes, e.g. after you add notes. **Review progress is kept** for cards that didn't change. |
+| Delete | `d` | Move it to the vault's `.trash` |
+
+Decks show **"3 due · 5 new / 24"**, or "all caught up".
+
+**Reviewing flashcards (spaced repetition).** Select a deck and press Review:
+1. Read the question, try to answer in your head, then press **Space** (or click
+   **Show answer**). `h` shows a hint if the card has one.
+2. Rate how well you knew it: **1 Again · 2 Hard · 3 Good · 4 Easy**. Each button shows
+   when you'll see the card next, e.g. "Good · 3 days".
+3. Cards you get right come back after longer and longer gaps. "Again" brings the card
+   back later in the same session.
+
+Only cards that are due (plus new ones) are shown, so a few minutes a day is enough.
+Progress is saved after every card, in the deck's `.json`, so it syncs between computers.
+
+**Printing a cheat sheet.** Select it and click **Open**. The page lays itself out and
+shrinks the font to the largest size that fits your format. Then click **Print**, and set
+**Margins: None**, **Scale: 100%**, and **Two-sided (flip on long edge)**. Index cards print
+on letter paper inside a **dashed cut line**, front on page 1 and back on page 2. If the
+page shows a red **"Doesn't fit"** bar, edit the sheet's text (Edit → trim → Rebuild),
+choose more sides, or choose a bigger format.
+
+| Format | Size | Columns |
+|---|---|---|
+| `letter` / `legal` / `a4` | Full page | 3 |
+| `half-letter` | 5.5 × 8.5 in | 2 |
+| `index-3x5` / `index-4x6` | Index card (on letter paper with a cut line) | 4 |
+
+In the cheat sheet's text you can also set `columns: 4`, `font: sans` / `serif` /
+`condensed`, `max_font: 8`, or `print_on: card` (to print directly on card stock).
+
+**Requirements:** Claude Code must be installed and logged in (run `claude` once in a
+terminal). It uses your Claude subscription, with no separate API charges. The model
+comes from `claude_model` in the [settings file](#settings-file).
+
+#### Using the same skills in Claude Code
+
+Flashcards and cheat sheets are also **Claude Code skills**, so you can make them from
+any Claude Code chat, outside the app. Install or update them with:
+
+```powershell
+selforg --install-skills
+```
+
+Then just ask Claude Code, e.g. *"make a 3x5 index card cheat sheet from my MKT notes"* or
+*"make flashcards from lecture 4"*. The skills use the **same rules and the same HTML
+templates** as the app, and save into the same `study/` folders, so the Study tab picks
+up whatever Claude Code makes.
+
+### Learn
+
+Pick up a new skill quickly with a learning path and a tutor that knows it.
+
+1. Click **+ New skill** (`n`). Enter what you want to learn, your level, and optionally
+   your goal and how much time you have (e.g. "30 min a day for 2 weeks").
+2. Claude writes a path to **`Learn/<skill>/path.md`** in about a minute. It has 4–8
+   modules, each with a **Learn** step (with a specific free resource), a hands-on **Do**
+   step, and a **Check** step, then a final project. Every step is a checkbox.
+3. Chat with the **tutor** on the right: type `start`, ask questions, or say `quiz me`.
+   It knows your whole path and which steps you've ticked. It teaches in small steps
+   and asks you to try things.
+4. Tick steps off as you go: **Open path** (`o`) opens it in Notes, where you change
+   `- [ ]` to `- [x]`. The list on the left shows "3/12 steps done".
+
+| Button | Key | Action |
+|---|---|---|
+| + New skill | `n` | Build a new learning path |
+| Open path | `o` | Open the path in Notes (read it, tick steps) |
+| Export skill | `e` | Turn this tutor into a **Claude Code skill** (`learn-<skill>`) |
+| Delete | `d` | Move the skill's folder (path + chat) to `.trash` |
+
+**Export skill** writes `~/.claude/skills/learn-<skill>/SKILL.md`. In any Claude Code chat,
+say e.g. *"let's continue learning Excel pivot tables"*. Claude Code reads the **same
+`path.md`** in your vault and can tick steps for you, so your progress stays shared
+with the app.
+
+The chat history is saved in `Learn/<skill>/chat.md`. To change how paths are written or
+how the tutor behaves, edit `selforg/prompts/learning_path.md` and `selforg/prompts/tutor.md`.
+
+### Map (knowledge web)
+
+A web of everything in your vault and how it connects:
+
+| Symbol | Item | Opens in |
+|---|---|---|
+| `●` blue | Note | Notes |
+| `■` gray | Folder (a hub linking the notes inside it) | Notes |
+| `◆` green | Study guide | Notes |
+| `▲` yellow | Flashcard deck | Study (selected, so press Enter to review) |
+| `▣` purple | Cheat sheet | Study (press `o` to open or print) |
+| `★` red | Learn skill | Learn (with its tutor open) |
+
+The connections come from:
+- `[[wikilinks]]` between notes
+- **made from**: a deck, sheet or guide → the note or folder it was generated from
+- **in folder**: a note → its folder
+- **topic**: a Learn skill ↔ notes that mention it (its name, or its first word if that's
+  distinctive, e.g. any note mentioning "Python" connects to "Python Basics")
+
+**In the terminal (2D):**
+
+| Mouse | Key | Action |
+|---|---|---|
+| Click a node | Arrow keys | Select it. The side panel lists its connections; arrows jump to the nearest node in that direction, preferring connected ones. |
+| Double-click a node | `Enter` | **Open it** in its tab |
+| Click a connection in the side panel | | Jump to that node |
+| Scroll | `+` / `-` | Zoom |
+| Drag | `Shift`+arrows | Pan |
+| | `0` | Reset the view |
+| | `/` | Find a node by name |
+| | `f` | Show / hide folder hubs |
+| | `r` | Refresh (the map also refreshes each time you open the tab) |
+
+**In your browser (3D):** click **3D view** (or press `g`). An interactive 3D web opens:
+drag to rotate, scroll to zoom, right-drag to pan. **Click a node**: the camera flies to it,
+its connections light up, a panel lists its neighbors (click one to keep traveling), and
+**SelfOrg jumps to that item** in the terminal. Switch back to your terminal to see it.
+Use the **Find** box to search, **Folders** to hide the folder hubs, and **Reload** after
+adding notes. The 3D page is served from your own computer only (`127.0.0.1`, with a
+private link), and it needs internet the first time to load the 3D library.
+
+**Sample data.** To see a busy web before you have many notes, run `selforg --sample-data`.
+It adds three sample classes (CS201, MKT 301, BIO 110) with linked notes, flashcard decks
+(some already due), cheat sheets, study guides, two Learn skills and a "Sample Personal"
+folder linking across classes. It never overwrites your files, and
+`selforg --remove-sample-data` deletes exactly what it added (tracked in
+`_sample_data.json`).
 
 ## Your vault (where data lives)
 
@@ -369,7 +589,13 @@ push/pull it to a private GitHub repo. This gives you full history of every note
 ### Settings file
 
 Each computer has its own settings in `~/.selforg/config.toml`
-(`C:\Users\<you>\.selforg\config.toml` on Windows). This file is created on first run:
+(`C:\Users\<you>\.selforg\config.toml` on Windows). It's in your user folder, **not**
+the project or vault folder, because each computer can have different settings. It's
+created on first run. The easiest way to open it:
+
+```powershell
+selforg --config       # prints where it is and opens it in your editor
+```
 
 ```toml
 # SelfOrg settings for this computer
@@ -540,10 +766,25 @@ condition names to them. Which weather codes map to which condition is set in
 - **Theme:** press `Ctrl+P` in the app and choose **Change theme** (built into Textual).
 - **Layout and colors:** each screen has a `DEFAULT_CSS` block (Textual CSS) you can edit.
 
-### Claude prompts *(from step 3)*
+### Claude prompts and templates
 
-Prompt templates for study guides, flashcards and the tutor will live as editable
-Markdown files, so you can change their tone or format without touching code.
+All of Claude's instructions are plain text files you can edit. Changes apply the next
+time you generate:
+
+| File | Controls |
+|---|---|
+| `selforg/prompts/study_guide.md` | Study guide structure and style |
+| `selforg/prompts/learning_path.md` | How Learn paths are structured |
+| `selforg/prompts/tutor.md` | How the Learn tutor teaches |
+| `skills/flashcards/card-rules.md` | How cards are written (length, types, how many) |
+| `skills/flashcards/template.html` | The look of the HTML flashcard deck |
+| `skills/cheatsheet/writing-rules.md` | Cheat sheet wording rules and space-saving style |
+| `skills/cheatsheet/example.md` | The example of target density that Claude imitates |
+| `skills/cheatsheet/formats.md` | Formats and word targets |
+| `skills/cheatsheet/template.html` | Cheat sheet page layout, fonts and sizes |
+
+After editing anything in `skills/`, run `selforg --install-skills` again so Claude Code
+uses the new version too.
 
 ---
 
@@ -587,13 +828,19 @@ developing, run `pip install textual-dev` and then `textual run --dev selforg.ap
 1. ✅ App skeleton and **Today** to-do list
 2. ✅ **Notes**: folder tree, Markdown editor with preview, search, `[[wikilinks]]`, full mouse support
    - ✅ **Today** additions: calendar (month view, events) and stock watchlist
-3. **Study**: Claude Code headless wrapper; study guide generation; a **flashcards
-   skill** (Claude writes the cards as JSON, a script puts them into a fixed HTML
-   template) shared by the app and Claude Code; in-app review with spaced repetition
-4. **Learn**: learning-path generator and tutor chat. Each path is also saved as a
-   Claude Code skill.
-5. Extras: PDF import, Anki export, "plan my day"
-6. **Calendar sync with Google Calendar / Outlook** *(planned)*
+3. ✅ **Study**: study guides, flashcards with spaced-repetition review, printable cheat
+   sheets; **flashcards** and **cheatsheet** Claude Code skills shared by the app and
+   Claude Code
+   - ✅ **Calendar** day / week / month views with Google Calendar-style event blocks
+4. ✅ **Learn**: learning-path generator and tutor chat; each tutor can be exported as a
+   Claude Code skill
+   - **Next up:** when making study material (+ New, or Guide / Cards / Sheet), add a
+   **"Notes for Claude"** box for extra instructions, e.g. "focus on chapter 3 formulas"
+   or "skip the history section".
+5. ✅ **Knowledge web** (Map tab): a 2D web in the terminal plus a 3D web in the browser,
+   connecting notes, study material and Learn skills. Click a node to jump to it.
+6. Extras: PDF import, Anki export, "plan my day"
+7. **Calendar sync with Google Calendar / Outlook** *(planned)*
    - **Phase 1, read-only (no login needed):** both Google and Outlook can give you a
      private "secret iCal address" (a `.ics` link) for each calendar. You'd paste those
      links into the settings file, and SelfOrg would show those events alongside your
@@ -612,6 +859,11 @@ developing, run `pip install textual-dev` and then `textual run --dev selforg.ap
 | Shortcuts type letters instead | You're in an input box or the editor. Press `Esc` first, or click the toolbar button. |
 | Clicks do nothing | Some terminals need mouse reporting turned on. Windows Terminal and the VS Code terminal work out of the box. |
 | Accidentally deleted a note | Look in the vault's `.trash` folder and move it back |
+| Study: "Claude Code wasn't found" | Install Claude Code, run `claude` once in a terminal to log in, then restart SelfOrg |
+| Study: generation failed | The notification says why: e.g. not logged in, or a usage limit reached. Try again later or with a smaller note. |
+| Cheat sheet shows "Doesn't fit" | Edit its text to trim (Study → Edit), raise `sides`, or choose a bigger format, then Rebuild |
+| 3D view is blank | It needs internet the first time to load its 3D library. Also try another browser (it needs WebGL). |
+| Clicking in the 3D view does nothing in SelfOrg | SelfOrg must still be running. Reopen the 3D view from the Map tab (the link changes each run). |
 | Stocks show `offline` | No internet, or Yahoo Finance is blocked on your network. Press Refresh once you're back online. |
 | Weather shows the wrong city | Set `weather_location` in the settings file (see [Greeting, weather and radar](#greeting-weather-and-radar-top-left)) |
 | Radar doesn't appear | Press `w`, since it may be hidden. In a small window it hides itself, so enlarge the window to about 125×34. If it says "Radar unavailable", you're offline; it retries every 10 minutes. |

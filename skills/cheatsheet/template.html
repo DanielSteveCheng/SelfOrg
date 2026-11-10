@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cheat sheet</title>
+<!--
+  SelfOrg cheat sheet template (fixed skeleton).
+  build_cheatsheet.py fills SHEET_CONFIG and SHEET_CONTENT. In the browser the script
+  lays the content into N-column pages and auto-fits the font size so it fills the
+  chosen number of sides. Print with margins "None" and scale 100%.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<style>
+  :root { --ink: #000; --rule: #9a9a9a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #e9eaee; color: var(--ink); }
+  body { font-family: system-ui, sans-serif; }
+
+  /* ---- screen toolbar (not printed) ---- */
+  .bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+         padding: 8px 16px; background: #1f2430; color: #e8eaf0; font: 13px system-ui, sans-serif; }
+  .bar b { font-size: 14px; }
+  .bar button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #556; background: #2c3344; color: #fff; cursor: pointer; }
+  .bar .info { color: #aab; }
+  .warn { background: #8a1c1c; color: #fff; padding: 8px 16px; font: 13px system-ui, sans-serif; }
+
+  /* ---- pages ---- */
+  #pages { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 24px 0 48px; }
+  .page { background: #fff; box-shadow: 0 4px 18px rgba(0,0,0,.18); position: relative; overflow: hidden; }
+  .page-label { text-align: center; color: #777; font: 13px "Roboto Condensed", "Arial Narrow", sans-serif; padding-top: .45in; }
+  .box { position: relative; overflow: hidden; margin: 0 auto; }
+  .box.card { border: 1px dashed #888; margin-top: .2in; }
+  .viewport { position: absolute; overflow: hidden; }
+  .flow { height: 100%; column-fill: auto; }
+
+  /* ---- sheet typography ---- */
+  .sheet { line-height: 1.17; color: var(--ink); }
+  .sheet.condensed { font-family: "Roboto Condensed", "Arial Narrow", "Helvetica Condensed", Arial, sans-serif; }
+  .sheet.sans { font-family: Arial, Helvetica, sans-serif; }
+  .sheet.serif { font-family: "Times New Roman", Georgia, serif; }
+  .sheet p { margin: 0 0 .12em; }
+  .sheet .ind1 { padding-left: 1em; } .sheet .ind2 { padding-left: 2em; } .sheet .ind3 { padding-left: 3em; }
+  .sheet .li { position: relative; padding-left: 1em; }
+  .sheet .li::before { content: "-"; position: absolute; left: .3em; }
+  .sheet .l2 { padding-left: 2em; } .sheet .l2::before { left: 1.3em; }
+  .sheet .l3 { padding-left: 3em; } .sheet .l3::before { left: 2.3em; }
+  .sheet .l4 { padding-left: 4em; } .sheet .l4::before { left: 3.3em; }
+  .sheet h1 { font-size: 1.05em; margin: .35em 0 .2em; padding: .08em .35em; background: #000; color: #fff;
+              text-transform: uppercase; letter-spacing: .02em; break-after: avoid; }
+  .sheet h1:first-child { margin-top: 0; }
+  .sheet h2 { font-size: 1em; margin: .25em 0 .1em; text-decoration: underline; break-after: avoid; }
+  .sheet h3 { font-size: 1em; margin: .2em 0 .05em; break-after: avoid; }
+  .sheet b { font-weight: 700; }
+  .sheet code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
+  .sheet .gap { height: .35em; }
+  .sheet table { border-collapse: collapse; margin: .15em 0 .25em; width: 100%; break-inside: avoid;
+                 table-layout: fixed; /* never wider than its column */ }
+  .sheet th, .sheet td { border: 1px solid #000; padding: .05em .25em; text-align: left; vertical-align: top;
+                         overflow-wrap: anywhere; }
+  .sheet th { background: #e4e4e4; }
+  .sheet .math-block { text-align: center; margin: .15em 0; break-inside: avoid; }
+  .sheet .katex { font-size: 1.02em; }
+
+  @media print {
+    html, body { background: #fff; }
+    .bar, .warn { display: none !important; }
+    #pages { display: block; padding: 0; }
+    .page { box-shadow: none; break-after: page; }
+    .page:last-child { break-after: auto; }
+  }
+</style>
+<style id="page-size"></style>
+</head>
+<body>
+<div class="bar">
+  <b id="t">Cheat sheet</b>
+  <span class="info" id="info">Laying out…</span>
+  <button onclick="window.print()">Print</button>
+  <span class="info">Print settings: margins None · scale 100% · double-sided (long edge)</span>
+</div>
+<div class="warn" id="warn" hidden></div>
+<div id="pages"></div>
+
+<template id="content"><!--SHEET_CONTENT-->
+<h1>Sample section</h1>
+<p><b>Term</b> – definition in the notes' exact words · <b>Other term</b> (example)</p>
+<p class="li l1">bullet point</p>
+<!--END_SHEET_CONTENT--></template>
+
+<script>
+const CONFIG = /*SHEET_CONFIG*/{"title": "Sample cheat sheet", "format": "letter", "sides": 2, "columns": 3, "font": "condensed", "max_font": 10, "min_font": 4.5, "print_on": "letter"}/*END_SHEET_CONFIG*/;
+
+// Sizes in inches. "card" formats are printed inside a dashed cut line on letter paper
+// (or directly on card stock with print_on: card).
+const FORMATS = {
+  "letter":      { page: [8.5, 11],     box: [8.0, 10.5] },
+  "legal":       { page: [8.5, 14],     box: [8.0, 13.5] },
+  "a4":          { page: [8.27, 11.69], box: [7.77, 11.19] },
+  "half-letter": { page: [5.5, 8.5],    box: [5.1, 8.1] },
+  "index-3x5":   { page: [8.5, 11],     box: [5, 3],  card: true },
+  "index-4x6":   { page: [8.5, 11],     box: [6, 4],  card: true },
+};
+const DPI = 96, PAD = 0.08 * DPI, GAP = 0.12 * DPI;
+
+function layout() {
+  const fmt = FORMATS[CONFIG.format] || FORMATS.letter;
+  const onCard = fmt.card && CONFIG.print_on === "card";
+  const page = onCard ? fmt.box : fmt.page;
+  const boxW = fmt.box[0] * DPI, boxH = fmt.box[1] * DPI;
+  const innerW = boxW - 2 * PAD, innerH = boxH - 2 * PAD;
+  const cols = CONFIG.columns, sides = CONFIG.sides;
+  const src = document.getElementById("content").content;
+  document.getElementById("t").textContent = CONFIG.title;
+  document.title = CONFIG.title;
+  document.getElementById("page-size").textContent =
+    `@page { size: ${page[0]}in ${page[1]}in; margin: 0; }`;
+
+  // One long multi-column strip; each side is a window onto `cols` of its columns.
+  function makeFlow() {
+    const flow = document.createElement("div");
+    flow.className = "flow sheet " + CONFIG.font;
+    Object.assign(flow.style, { width: innerW + "px", columnCount: cols, columnGap: GAP + "px",
+                                columnRule: "1px solid var(--rule)" });
+    flow.appendChild(src.cloneNode(true));
+    return flow;
+  }
+  const probe = document.createElement("div");
+  Object.assign(probe.style, { position: "absolute", left: "-99999px", top: 0, width: innerW + "px", height: innerH + "px", overflow: "hidden" });
+  const flow = makeFlow();
+  probe.appendChild(flow);
+  document.body.appendChild(probe);
+  if (window.renderMathInElement) {
+    try { renderMathInElement(flow, { delimiters: [{left: "$$", right: "$$", display: true}, {left: "$", right: "$", display: false}], throwOnError: false }); } catch (e) {}
+  }
+  const sidesNeeded = (pt) => { flow.style.fontSize = pt + "pt"; return Math.ceil((flow.scrollWidth + GAP - 1) / (innerW + GAP)); };
+
+  // Largest font (0.1pt steps) that fits in the requested sides.
+  let lo = CONFIG.min_font, hi = CONFIG.max_font, best = null;
+  if (sidesNeeded(hi) <= sides) best = hi;
+  else {
+    while (hi - lo > 0.05) {
+      const mid = (lo + hi) / 2;
+      if (sidesNeeded(mid) <= sides) { best = mid; lo = mid; } else hi = mid;
+    }
+  }
+  const size = best ?? CONFIG.min_font;
+  const used = sidesNeeded(size);
+  const rendered = flow.innerHTML;
+  probe.remove();
+
+  const warn = document.getElementById("warn");
+  if (best === null) {
+    warn.hidden = false;
+    warn.textContent = `Doesn't fit: even at ${CONFIG.min_font}pt this needs ${used} sides, but the format allows ${sides}. ` +
+      `Trim content, raise "sides", or pick a bigger format. Extra sides are shown below but marked.`;
+  }
+  document.getElementById("info").textContent =
+    `${CONFIG.format} · ${cols} columns · ${Math.max(sides, used)} side(s) · auto-fit ${size.toFixed(1)}pt`;
+
+  const pages = document.getElementById("pages");
+  pages.innerHTML = "";
+  for (let k = 0; k < Math.max(sides, used); k++) {
+    const p = document.createElement("div");
+    p.className = "page";
+    Object.assign(p.style, { width: page[0] + "in", height: page[1] + "in" });
+    if (fmt.card && !onCard) {
+      const label = document.createElement("div");
+      label.className = "page-label";
+      label.textContent = `Page ${k + 1} · ${k % 2 ? "BACK" : "FRONT"}` + (k === 0 ? " · cut along the dashed line" : "") +
+                          (k >= sides ? " · OVERFLOW (doesn't fit)" : "");
+      p.appendChild(label);
+    }
+    const box = document.createElement("div");
+    box.className = "box" + (fmt.card && !onCard ? " card" : "");
+    Object.assign(box.style, { width: boxW + "px", height: boxH + "px" });
+    if (!fmt.card || onCard) box.style.marginTop = ((page[1] * DPI - boxH) / 2) + "px";
+    const vp = document.createElement("div");
+    vp.className = "viewport";
+    Object.assign(vp.style, { left: PAD + "px", top: PAD + "px", width: innerW + "px", height: innerH + "px" });
+    const f = document.createElement("div");
+    f.className = "flow sheet " + CONFIG.font;
+    Object.assign(f.style, { width: innerW + "px", columnCount: cols, columnGap: GAP + "px",
+                             columnRule: "1px solid var(--rule)", fontSize: size + "pt",
+                             transform: `translateX(${-k * (innerW + GAP)}px)` });
+    f.innerHTML = rendered;
+    vp.appendChild(f);
+    box.appendChild(vp);
+    p.appendChild(box);
+    pages.appendChild(p);
+  }
+}
+
+// Wait for fonts and (optional) KaTeX so measurements match what prints.
+window.addEventListener("load", () => {
+  const ready = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+  ready.then(layout, layout);
+});
+</script>
+</body>
+</html>

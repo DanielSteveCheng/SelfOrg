@@ -43,7 +43,42 @@ tools. README.md is the user-facing manual.
   into `_calendar/_imported/`. Phase 2 is two-way OAuth (Google Calendar API / Microsoft Graph) and needs a `uid` on `Event`.
   The design notes are in the docstring of `core/events.py`.
 
+## Study tab and skills
+- `skills/flashcards` and `skills/cheatsheet` are real Claude Code skills (SKILL.md + rules + fixed HTML template +
+  a stdlib-only build script). The app uses the **same files** (`core/skills.py` loads them) so app-made output
+  matches skill-made output. Change behavior in the skill files, not in app code. `selforg --install-skills`
+  copies them to `~/.claude/skills/`.
+- `core/claude.py` runs headless `claude -p`: notes go in on stdin, `--system-prompt` holds the rules, tools are
+  off (`--tools ""`), it runs from an empty temp cwd, and uses `--json-schema` for decks. On Windows it calls
+  `claude.exe` directly (the npm `.cmd` shim breaks quoting). Tests swap `claude.ask` (study functions look it up
+  at call time).
+- `core/study.py` writes outputs to a visible `study/` folder next to the source. Deck JSON carries per-card `id`
+  and `review` (SM-2 state, `core/srs.py`), and regenerating merges review state by card id.
+- Generation runs as `@work(thread=True)` jobs in `StudyView`, so it never blocks the UI.
+
+## Calendar views
+- `CalendarPanel` has three modes (day / week / month), saved in state.json. Day and week use
+  `screens/calendar_timegrid.py`: 30-minute rows, overlap clusters split into lanes, fillers that draw hour lines
+  and the now-line. Click = select, double-click = open the day view.
+  Refreshes are serialized with a lock (a day change and a view change can arrive together).
+- After switching views, `_keep_focus` puts focus back inside the Today tab (hidden widgets drop focus onto the tab
+  bar, which would disable Today's keys).
+
 ## Roadmap
-Step 3 (next): a `core/claude.py` wrapper around `claude -p`; study guides; a flashcards **skill**
-(Claude writes the cards as JSON, a script puts them into a fixed HTML template) shared by the TUI and Claude Code;
-spaced-repetition review. Step 4: Learn tab (learning paths, tutor, each path exported as a skill).
+Steps 1–5 are done (Today, Notes, Study, Learn, Map).
+
+**NEXT SESSION, do this first (user request, 2026-11-10):** when creating study material (GenerateDialog on the
+Study tab, and the Notes tab's Guide / Cards / Sheet buttons), add a "Notes for Claude" text box for extra
+instructions (e.g. "focus on chapter 3 formulas"). Pass it through `study.make_guide` / `make_flashcards` /
+`make_cheatsheet` (append it to the system prompt as "Extra instructions from the student"), remember it for
+Regenerate (store it in the deck JSON / cheat sheet front matter / guide header), and document it in the README.
+
+Knowledge web (done 2026-11-10): `core/graph.py` builds the graph (pure data and a force layout), `screens/map.py` and
+`map_canvas.py` draw the 2D Map tab (braille-dot lines, click = select, double-click/Enter = open), and
+`core/graph_server.py` with `web/graph3d.html` serve the 3D view (3d-force-graph from jsdelivr, pinned) on 127.0.0.1
+with a random token. Browser clicks POST /open, which reaches `app.navigate_to(kind, path)`. Sample data:
+`core/sample_data.py` (`--sample-data` / `--remove-sample-data`, tracked in `_sample_data.json`, never overwrites).
+The user's real vault currently contains the sample data.
+
+Learn tab: `core/learn.py` (paths in `Learn/<topic>/path.md`, chat log `chat.md`, `export_skill` writes
+`~/.claude/skills/learn-<slug>/SKILL.md`, which points at the same path.md). UI: `screens/learn.py`.

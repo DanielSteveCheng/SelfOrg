@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import calendar as pycal
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -11,15 +12,21 @@ from dataclasses import replace
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, ListItem, ListView, Select, Static
+from textual.widgets import Button, ContentSwitcher, Input, Label, ListItem, ListView, Select, Static
 
 from selforg.core.events import EVENT_COLORS, REPEATS, CalendarStore, Event, EventError, make_event
+from selforg.core import state
 from selforg.core.tasks import TaskStore
+from selforg.screens.calendar_timegrid import (
+    AllDayChip, DayHeader, DayHeaderClicked, EventBlock, EventClicked, SlotClicked, SlotFiller,
+    day_column, first_visible_slot, gutter, slot_time, week_days,
+)
 from selforg.screens.dialogs import ConfirmDialog
 from selforg.screens.messages import DayChanged
 from selforg.screens.toolbar import Toolbar, ToolbarHost
 
 WEEK_START = pycal.SUNDAY  # change to pycal.MONDAY for Monday-first weeks
+VIEWS = ("day", "week", "month")
 
 # Day-cell markers (Rich styles). Events and tasks use different markers on purpose.
 EVENT_STYLE = "bold magenta"  # used in the legend
@@ -76,9 +83,13 @@ class DayCell(Static):
         super().__init__(**kwargs)
         self.day: date | None = None
 
-    def on_click(self) -> None:
+    def on_click(self, event) -> None:
+        """Click selects the day; double-click opens its hour view."""
         if self.day:
-            self.post_message(DayChanged(self.day))
+            if event.chain == 1:
+                self.post_message(DayChanged(self.day))
+            elif event.chain == 2:
+                self.post_message(CalendarPanel.OpenDay(self.day))
 
 
 class EventRow(ListItem):
@@ -102,8 +113,8 @@ class EventRow(ListItem):
             self.post_message(CalendarPanel.EditRequested(self))
 
 
-class EventDialog(ModalScreen[Event | None]):
-    """Add / edit form. Dismisses with the new Event, or None if cancelled."""
+class EventDialog(ModalScreen):
+    """Add / edit form. Dismisses with the new Event, "delete", or None if cancelled."""
 
     DEFAULT_CSS = """
     EventDialog { align: center middle; }
@@ -121,10 +132,11 @@ class EventDialog(ModalScreen[Event | None]):
     """
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, title: str, event: Event):
+    def __init__(self, title: str, event: Event, can_delete: bool = False):
         super().__init__()
         self.heading = title
         self.event_item = event
+        self.can_delete = can_delete
 
     def compose(self) -> ComposeResult:
         e = self.event_item
@@ -155,6 +167,8 @@ class EventDialog(ModalScreen[Event | None]):
                 )
             yield Static("", id="error")
             with Horizontal(classes="buttons"):
+                if self.can_delete:
+                    yield Button("Delete", id="delete", variant="error")
                 yield Button("Cancel", id="cancel")
                 yield Button("Save", id="save", variant="primary")
 
@@ -188,7 +202,10 @@ class EventDialog(ModalScreen[Event | None]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        self._save() if event.button.id == "save" else self.dismiss(None)
+        if event.button.id == "save":
+            self._save()
+        else:
+            self.dismiss("delete" if event.button.id == "delete" else None)
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -234,12 +251,19 @@ class RepeatDeleteDialog(ModalScreen[str | None]):
 
 
 class CalendarPanel(ToolbarHost, Vertical):
-    """Top-right of the Today tab: month grid plus the selected day's events."""
+    """Top-right of the Today tab: month grid, or a day/week time grid."""
 
     class EditRequested(Message):
         def __init__(self, row: EventRow):
             super().__init__()
             self.row = row
+
+    class OpenDay(Message):
+        """A month cell was clicked: show that day's hour view."""
+
+        def __init__(self, day: date):
+            super().__init__()
+            self.day = day
 
     BINDINGS = [
         Binding("n", "new_event", "New event"),
@@ -248,7 +272,10 @@ class CalendarPanel(ToolbarHost, Vertical):
     ]
 
     DEFAULT_CSS = """
-    CalendarPanel #cal-title { text-style: bold; padding: 1 0 0 0; }
+    CalendarPanel #cal-title { text-style: bold; padding: 1 0 0 0; text-wrap: nowrap; text-overflow: ellipsis; }
+    CalendarPanel Toolbar Button.active { background: $accent; color: $text; text-style: bold; }
+    CalendarPanel #views { height: 1fr; }
+    CalendarPanel #month-view, CalendarPanel #time-view { height: 1fr; }
     CalendarPanel #weekdays { grid-size: 7; height: 1; color: $text-muted; }
     CalendarPanel #weekdays Static { text-align: center; }
     CalendarPanel #month { grid-size: 7 6; grid-rows: 1fr; height: 1fr; min-height: 6; max-height: 18; }
@@ -261,6 +288,25 @@ class CalendarPanel(ToolbarHost, Vertical):
     CalendarPanel DayCell.selected { background: $accent 60%; }
     CalendarPanel #events-title { color: $text-muted; }
     CalendarPanel ListView { height: auto; min-height: 2; max-height: 6; }
+
+    CalendarPanel #tg-header, CalendarPanel #tg-allday { height: auto; }
+    CalendarPanel #tg-header .spacer, CalendarPanel #tg-allday .spacer { width: 6; color: $text-muted; }
+    CalendarPanel .day-header { width: 1fr; text-align: center; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis; }
+    CalendarPanel .day-header:hover { background: $accent 30%; }
+    CalendarPanel .day-header.today { color: $warning; text-style: bold; }
+    CalendarPanel .day-header.selected { background: $accent 40%; color: $text; }
+    CalendarPanel #tg-scroll { height: 1fr; scrollbar-size-vertical: 1; }
+    CalendarPanel #tg-body { height: auto; }
+    CalendarPanel .gutter { color: $text-muted; }
+    CalendarPanel .day-col { width: 1fr; border-left: vkey $panel-lighten-2; }
+    CalendarPanel .cluster { width: 100%; }
+    CalendarPanel .lane { width: 1fr; height: 100%; }
+    CalendarPanel SlotFiller:hover { background: $accent 15%; }
+    CalendarPanel EventBlock { padding: 0 1; border-left: outer $background; text-wrap: nowrap; text-overflow: ellipsis; }
+    CalendarPanel EventBlock:hover, CalendarPanel AllDayChip:hover { tint: white 15%; }
+    CalendarPanel #tg-allday { border-top: solid $panel-lighten-2; max-height: 4; }
+    CalendarPanel .allday-col { width: 1fr; height: auto; }
+    CalendarPanel AllDayChip { height: 1; padding: 0 1; margin: 0 1 0 0; text-wrap: nowrap; text-overflow: ellipsis; }
     """
 
     def __init__(self, store: CalendarStore, task_store: TaskStore, day: date, **kwargs):
@@ -269,51 +315,160 @@ class CalendarPanel(ToolbarHost, Vertical):
         self.task_store = task_store
         self.day = day
         self.day_events: list[Event] = []
+        self.last_clicked: Event | None = None  # event selected by clicking a block
+        mode = state.load_state().get("calendar_view", "month")
+        self.mode = mode if mode in VIEWS else "month"
+        self._refresh_lock = asyncio.Lock()  # day change + view change can arrive together
 
     def compose(self) -> ComposeResult:
         yield Static(id="cal-title")
         yield Toolbar(
-            ("+ Event", "new_event", "Add an event on the selected day (c anywhere, n here)"),
-            ("Edit", "edit_event", "Edit the selected event (e), or double-click it"),
-            ("Delete", "delete_event", "Delete the selected event (d)"),
+            ("+ Event", "new_event", "Add an event on the selected day (c anywhere, n here)", "+"),
+            ("Edit", "edit_event", "Edit the selected event (e), or click its block / double-click it", "Ed"),
+            ("Delete", "delete_event", "Delete the selected event (d)", "Del"),
             None,
-            ("<", "shift_month(-1)", "Previous month ({)"),
-            ("Today", "go_today", "Jump to today (t)"),
-            (">", "shift_month(1)", "Next month (})"),
+            ("<", "shift(-1)", "Previous day / week / month", "<"),
+            ("Today", "go_today", "Jump to today (t)", "T"),
+            (">", "shift(1)", "Next day / week / month", ">"),
+            ("Day", "set_view('day')", "Hour-by-hour view of one day (v cycles views)", "D"),
+            ("Week", "set_view('week')", "Hour-by-hour view of the week (v cycles views)", "W"),
+            ("Month", "set_view('month')", "Month grid (v cycles views)", "M"),
+            id="cal-toolbar",
         )
-        with Grid(id="weekdays"):
-            for i in range(7):
-                yield Static(pycal.day_abbr[(WEEK_START + i) % 7])
-        with Grid(id="month"):
-            for _ in range(42):
-                yield DayCell()
-        yield Static(id="events-title")
-        yield ListView(id="events")
+        with ContentSwitcher(initial="month-view" if self.mode == "month" else "time-view", id="views"):
+            with Vertical(id="month-view"):
+                with Grid(id="weekdays"):
+                    for i in range(7):
+                        yield Static(pycal.day_abbr[(WEEK_START + i) % 7])
+                with Grid(id="month"):
+                    for _ in range(42):
+                        yield DayCell()
+                yield Static(id="events-title")
+                yield ListView(id="events")
+            with Vertical(id="time-view"):
+                yield Horizontal(id="tg-header")
+                with VerticalScroll(id="tg-scroll"):
+                    yield Horizontal(id="tg-body")
+                yield Horizontal(id="tg-allday")
 
     async def on_mount(self) -> None:
+        self._mark_view_buttons()
         await self.refresh_view()
 
     async def set_day(self, day: date) -> None:
         self.day = day
         await self.refresh_view()
 
+    # ---- views ------------------------------------------------------------
+
+    async def action_set_view(self, mode: str) -> None:
+        if mode not in VIEWS:
+            return
+        self.mode = mode
+        state.save_state("calendar_view", mode)
+        self.query_one("#views", ContentSwitcher).current = "month-view" if mode == "month" else "time-view"
+        self._mark_view_buttons()
+        await self.refresh_view()
+        self.call_after_refresh(self._keep_focus)
+
+    def _keep_focus(self) -> None:
+        """Hiding a view can drop keyboard focus onto the tab bar, which would turn off
+        the Today tab's keys. If focus left the Today tab, put it back in the calendar."""
+        today = next((a for a in self.ancestors if type(a).__name__ == "TodayView"), None)
+        focused = self.app.focused
+        if today is not None and focused is not None and today in focused.ancestors_with_self:
+            return
+        (self.query_one("#events") if self.mode == "month" else self.query_one("#tg-scroll")).focus()
+
+    async def action_cycle_view(self) -> None:
+        await self.action_set_view(VIEWS[(VIEWS.index(self.mode) + 1) % len(VIEWS)])
+
+    def _mark_view_buttons(self) -> None:
+        for button in self.query_one("#cal-toolbar").query(Button):
+            button.set_class(button.name == f"set_view('{self.mode}')", "active")
+
+    def visible_days(self) -> list[date]:
+        if self.mode == "day":
+            return [self.day]
+        if self.mode == "week":
+            return week_days(self.day, WEEK_START)
+        return month_grid(self.day)
+
     # ---- rendering --------------------------------------------------------
 
     async def refresh_view(self) -> None:
-        """Redraw the grid and the selected day's event list."""
-        by_day = self.refresh_cells()
-        today = date.today()
+        """Redraw whichever view is showing."""
+        async with self._refresh_lock:
+            await self._refresh_view()
+
+    async def _refresh_view(self) -> None:
+        if self.mode == "month":
+            by_day = self.refresh_cells()
+            today = date.today()
+            self.day_events = by_day.get(self.day, [])
+            label = "today" if self.day == today else f"{self.day:%a %b %d}"
+            self.query_one("#events-title", Static).update(
+                f"Events {label}: {len(self.day_events) or 'none, click + Event to add one'}"
+            )
+            lv = self.query_one(ListView)
+            keep = lv.index or 0
+            await lv.clear()
+            await lv.extend(EventRow(e) for e in self.day_events)
+            if self.day_events:
+                lv.index = min(keep, len(self.day_events) - 1)
+        else:
+            await self.refresh_time_view()
+
+    def _events_by_day(self, days: list[date]) -> dict[date, list[Event]]:
+        by_day: dict[date, list[Event]] = {}
+        for y, m in {(d.year, d.month) for d in days}:
+            for ev in self.store.month(y, m):
+                by_day.setdefault(ev.day, []).append(ev)
+        return by_day
+
+    async def refresh_time_view(self) -> None:
+        days = self.visible_days()
+        by_day = self._events_by_day(days)
         self.day_events = by_day.get(self.day, [])
-        label = "today" if self.day == today else f"{self.day:%a %b %d}"
-        self.query_one("#events-title", Static).update(
-            f"Events {label}: {len(self.day_events) or 'none, click + Event to add one'}"
-        )
-        lv = self.query_one(ListView)
-        keep = lv.index or 0
-        await lv.clear()
-        await lv.extend(EventRow(e) for e in self.day_events)
-        if self.day_events:
-            lv.index = min(keep, len(self.day_events) - 1)
+        now = datetime.now()
+        today = now.date()
+
+        if self.mode == "day":
+            title = f"{self.day:%A, %B} {self.day.day}, {self.day.year}"
+        else:
+            first, last = days[0], days[-1]
+            title = f"Week of {first:%b} {first.day} – {last:%b} {last.day}, {last.year}"
+        self.query_one("#cal-title", Static).update(Text(f"Calendar · {title}", style="bold"))
+
+        header = self.query_one("#tg-header", Horizontal)
+        await header.remove_children()
+        if self.mode == "week":
+            heads = [Static("", classes="spacer")]
+            for d in days:
+                h = DayHeader(d, f"{d:%a} {d.day}", d == today)
+                h.set_class(d == self.day, "selected")
+                heads.append(h)
+            await header.mount_all(heads)
+        header.display = self.mode == "week"
+
+        body = self.query_one("#tg-body", Horizontal)
+        await body.remove_children()
+        await body.mount_all([gutter()] + [day_column(d, by_day.get(d, []), now) for d in days])
+
+        allday = self.query_one("#tg-allday", Horizontal)
+        await allday.remove_children()
+        all_day = {d: [e for e in by_day.get(d, []) if e.start is None] for d in days}
+        if any(all_day.values()):
+            cols: list = [Static("all\nday", classes="spacer")]
+            for d in days:
+                label = (lambda e: f"All day · {e.title}") if self.mode == "day" else (lambda e: e.title)
+                cols.append(Vertical(*[AllDayChip(e, label(e)) for e in all_day[d]], classes="allday-col"))
+            await allday.mount_all(cols)
+        allday.display = any(all_day.values())
+
+        target = first_visible_slot([e for d in days for e in by_day.get(d, [])], now, days)
+        scroll = self.query_one("#tg-scroll", VerticalScroll)
+        self.call_after_refresh(scroll.scroll_to, y=target, animate=False)
 
     def refresh_cells(self) -> dict[date, list[Event]]:
         """Redraw only the month grid (cheap; no awaits, safe to call any time).
@@ -322,14 +477,11 @@ class CalendarPanel(ToolbarHost, Vertical):
         followed by one dot per task; line 2 = preview of the first event's title.
         """
         cells = list(self.query(DayCell))
-        if not cells:  # not composed yet
+        if not cells or self.mode != "month":  # not composed yet, or another view is showing
             return {}
         today = date.today()
         dates = month_grid(self.day)
-        by_day: dict[date, list[Event]] = {}
-        for y, m in {(d.year, d.month) for d in dates}:
-            for ev in self.store.month(y, m):
-                by_day.setdefault(ev.day, []).append(ev)
+        by_day = self._events_by_day(dates)
 
         for cell, d in zip(cells, dates):
             cell.day = d
@@ -353,7 +505,8 @@ class CalendarPanel(ToolbarHost, Vertical):
             if open_ or done:
                 tip.append(f"{open_ + done} task{'s' if open_ + done != 1 else ''} ({done} done)")
             tip += [f"{e.time_label()}  {e.title}" for e in events]
-            cell.tooltip = "\n".join(tip) or None
+            tip.append("Double-click to open this day")
+            cell.tooltip = "\n".join(tip)
 
         legend = Text.assemble(
             (f"Calendar · {self.day:%B %Y}   ", "bold"),
@@ -365,6 +518,8 @@ class CalendarPanel(ToolbarHost, Vertical):
         return by_day
 
     def _selected_event(self) -> Event | None:
+        if self.mode != "month":
+            return self.last_clicked
         idx = self.query_one(ListView).index
         if idx is not None and 0 <= idx < len(self.day_events):
             return self.day_events[idx]
@@ -379,37 +534,68 @@ class CalendarPanel(ToolbarHost, Vertical):
             lv.index = children.index(message.row)
             self.action_edit_event()
 
+    async def on_calendar_panel_open_day(self, message: "CalendarPanel.OpenDay") -> None:
+        await self.action_set_view("day")
+
+    def on_day_header_clicked(self, message: DayHeaderClicked) -> None:
+        if message.chain == 1:
+            self.post_message(DayChanged(message.day))
+        elif message.chain == 2:
+            self.post_message(CalendarPanel.OpenDay(message.day))
+
+    def on_event_clicked(self, message: EventClicked) -> None:
+        self.last_clicked = message.event
+        self._edit(message.event)
+
+    def on_slot_clicked(self, message: SlotClicked) -> None:
+        if self.mode == "week":  # week: click selects the day, double-click opens it
+            if message.chain == 1:
+                self.post_message(DayChanged(message.day))
+            elif message.chain == 2:
+                self.post_message(CalendarPanel.OpenDay(message.day))
+            return
+        if message.chain != 1:
+            return
+        # Day view: start a new event at the clicked time.
+        start = slot_time(message.slot)
+        end_minutes = min(23 * 60 + 59, start.hour * 60 + start.minute + 60)
+        draft = Event(message.day, "", start, time(end_minutes // 60, end_minutes % 60))
+        if message.day != self.day:
+            self.post_message(DayChanged(message.day))
+        self._new(draft)
+
     # ---- actions ----------------------------------------------------------
 
-    def action_new_event(self) -> None:
-        async def done(event: Event | None) -> None:
-            if event:
+    def _new(self, draft: Event) -> None:
+        async def done(event) -> None:
+            if isinstance(event, Event):
                 self.store.add(event)
                 self.post_message(DayChanged(event.day))
                 await self.refresh_view()
 
-        self.app.push_screen(EventDialog("New event", Event(self.day, "")), done)
+        self.app.push_screen(EventDialog("New event", draft), done)
 
-    def action_edit_event(self) -> None:
-        old = self._selected_event()
-        if old is None:
-            return
+    def action_new_event(self) -> None:
+        self._new(Event(self.day, ""))
 
-        async def done(event: Event | None) -> None:
-            if event:
-                self.store.replace(old, event)
-                if not event.repeat:  # a series' first day may be far away; stay put
-                    self.post_message(DayChanged(event.day))
+    def _edit(self, old: Event) -> None:
+        async def done(result) -> None:
+            if result == "delete":
+                self._delete(old)
+            elif isinstance(result, Event):
+                self.store.replace(old, result)
+                if not result.repeat:  # a series' first day may be far away; stay put
+                    self.post_message(DayChanged(result.day))
                 await self.refresh_view()
 
         # For a repeat, edit the series itself (shows its first day, rule and end date).
-        self.app.push_screen(EventDialog("Edit event", old.series()), done)
+        self.app.push_screen(EventDialog("Edit event", old.series(), can_delete=True), done)
 
-    def action_delete_event(self) -> None:
-        event = self._selected_event()
-        if event is None:
-            return
+    def action_edit_event(self) -> None:
+        if (old := self._selected_event()) is not None:
+            self._edit(old)
 
+    def _delete(self, event: Event) -> None:
         if event.repeat:
             async def done_repeat(choice: str | None) -> None:
                 if choice == "one":
@@ -427,6 +613,19 @@ class CalendarPanel(ToolbarHost, Vertical):
                 await self.refresh_view()
 
         self.app.push_screen(ConfirmDialog(f"Delete '{event.title}' on {event.day:%b %d}?"), done)
+
+    def action_delete_event(self) -> None:
+        if (event := self._selected_event()) is not None:
+            self._delete(event)
+
+    def action_shift(self, delta: int) -> None:
+        if self.mode == "day":
+            target = self.day + timedelta(days=delta)
+        elif self.mode == "week":
+            target = self.day + timedelta(days=7 * delta)
+        else:
+            target = shift_month(self.day, delta)
+        self.post_message(DayChanged(target))
 
     def action_shift_month(self, delta: int) -> None:
         self.post_message(DayChanged(shift_month(self.day, delta)))

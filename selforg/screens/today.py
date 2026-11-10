@@ -32,6 +32,7 @@ class TodayView(Horizontal):
         Binding("t", "go_today", "Today"),
         Binding("c", "new_event", "New event"),
         Binding("w", "toggle_radar", "Radar"),
+        Binding("v", "cycle_view", "Day/Week/Month"),
         # Dev mode only (selforg --dev): preview the weather animations.
         Binding("f7", "dev_cycle(-1)", "Prev anim"),
         Binding("f8", "dev_cycle(1)", "Next anim"),
@@ -95,6 +96,9 @@ class TodayView(Horizontal):
 
     def action_new_event(self) -> None:
         self.query_one(CalendarPanel).action_new_event()
+
+    async def action_cycle_view(self) -> None:
+        await self.query_one(CalendarPanel).action_cycle_view()
 
     def action_toggle_radar(self) -> None:
         self.query_one(GreetingHeader).toggle_radar()
