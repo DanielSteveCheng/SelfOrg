@@ -15,3 +15,7 @@ class DayChanged(Message):
     def __init__(self, day: date):
         super().__init__()
         self.day = day
+
+
+class TasksChanged(Message):
+    """The task list was saved or reloaded, so the calendar's task dots need redrawing."""

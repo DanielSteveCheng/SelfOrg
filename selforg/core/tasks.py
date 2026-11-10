@@ -100,6 +100,15 @@ class TaskStore:
             return carried
         return []
 
+    def summary(self, day: date) -> tuple[int, int]:
+        """(open, done) counts for a day. Read-only: never triggers carry-over."""
+        path = self.path_for(day)
+        if not path.exists():
+            return (0, 0)
+        tasks = [t for line in path.read_text(encoding="utf-8").splitlines() if (t := parse_line(line))]
+        done = sum(t.done for t in tasks)
+        return (len(tasks) - done, done)
+
     def save(self, day: date, tasks: list[Task]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         content = f"# {day.isoformat()}\n\n" + "".join(t.to_line() + "\n" for t in tasks)

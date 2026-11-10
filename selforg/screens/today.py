@@ -17,7 +17,8 @@ from selforg.core.events import CalendarStore
 from selforg.core.stocks import Watchlist
 from selforg.core.tasks import TaskStore
 from selforg.screens.calendar_panel import CalendarPanel, shift_month
-from selforg.screens.messages import DayChanged
+from selforg.screens.greeting import GreetingHeader
+from selforg.screens.messages import DayChanged, TasksChanged
 from selforg.screens.stocks_panel import StocksPanel
 from selforg.screens.task_panel import CheckBox, TaskPanel, TaskRow  # noqa: F401 (re-export)
 
@@ -30,10 +31,21 @@ class TodayView(Horizontal):
         Binding("right_curly_bracket", "shift_month(1)", "Next month", show=False),
         Binding("t", "go_today", "Today"),
         Binding("c", "new_event", "New event"),
+        Binding("w", "toggle_radar", "Radar"),
+        # Dev mode only (selforg --dev): preview the weather animations.
+        Binding("f7", "dev_cycle(-1)", "Prev anim"),
+        Binding("f8", "dev_cycle(1)", "Next anim"),
+        Binding("f9", "dev_live", "Live anim"),
     ]
 
+    def check_action(self, action: str, parameters) -> bool | None:
+        if action.startswith("dev_"):
+            return getattr(self.app, "dev_mode", False)  # hidden from the footer otherwise
+        return True
+
     DEFAULT_CSS = """
-    TodayView TaskPanel { width: 40%; padding: 0 1; border-right: solid $panel-lighten-2; }
+    TodayView #left { width: 40%; border-right: solid $panel-lighten-2; }
+    TodayView TaskPanel { height: 1fr; padding: 0 1; }
     TodayView #right { width: 1fr; }
     TodayView CalendarPanel { height: 2fr; padding: 0 1; }
     TodayView StocksPanel { height: 1fr; min-height: 8; padding: 0 1; }
@@ -46,9 +58,15 @@ class TodayView(Horizontal):
 
     def compose(self) -> ComposeResult:
         vault = self.config.vault
-        yield TaskPanel(TaskStore(vault), self.day)
+        tasks = TaskStore(vault)
+        cfg = self.config
+        with Vertical(id="left"):
+            yield GreetingHeader(cfg.name, cfg.weather_location, cfg.temperature_unit,
+                                 cfg.weather_refresh_minutes, animations_dir=vault / "_animations",
+                                 dev=getattr(self.app, "dev_mode", False))
+            yield TaskPanel(tasks, self.day)
         with Vertical(id="right"):
-            yield CalendarPanel(CalendarStore(vault), self.day)
+            yield CalendarPanel(CalendarStore(vault), tasks, self.day)
             yield StocksPanel(Watchlist(vault), self.config.stock_refresh_seconds)
 
     async def set_day(self, day: date) -> None:
@@ -59,6 +77,12 @@ class TodayView(Horizontal):
     async def on_day_changed(self, message: DayChanged) -> None:
         message.stop()
         await self.set_day(message.day)
+
+    def on_tasks_changed(self, message: TasksChanged) -> None:
+        message.stop()
+        calendars = self.query(CalendarPanel)  # may not be mounted yet during startup
+        if calendars:
+            calendars.first().refresh_cells()
 
     async def action_shift_day(self, delta: int) -> None:
         await self.set_day(self.day + timedelta(days=delta))
@@ -71,3 +95,12 @@ class TodayView(Horizontal):
 
     def action_new_event(self) -> None:
         self.query_one(CalendarPanel).action_new_event()
+
+    def action_toggle_radar(self) -> None:
+        self.query_one(GreetingHeader).toggle_radar()
+
+    def action_dev_cycle(self, delta: int) -> None:
+        self.query_one(GreetingHeader).action_dev_cycle(delta)
+
+    def action_dev_live(self) -> None:
+        self.query_one(GreetingHeader).action_dev_live()

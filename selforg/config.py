@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".selforg" / "config.toml"
@@ -25,29 +25,56 @@ def _default_vault() -> Path:
 @dataclass
 class Config:
     vault: Path
+    name: str = ""  # used in the greeting ("Good evening, <name>")
     claude_model: str = "sonnet"
     stock_refresh_seconds: int = 60  # 0 disables auto-refresh
+    weather_location: str = ""  # city ("Raleigh, NC") or "lat,lon"; empty = detect from IP
+    temperature_unit: str = "fahrenheit"  # or "celsius"
+    weather_refresh_minutes: int = 30
+
+
+# Comments written next to each setting in a new config file.
+_COMMENTS = {
+    "name": "shown in the greeting",
+    "stock_refresh_seconds": "0 = only refresh on demand",
+    "weather_location": 'e.g. "Raleigh, NC" or "35.78,-78.64"; empty = detect from your internet connection',
+    "temperature_unit": '"fahrenheit" or "celsius"',
+}
+
+
+def _toml_value(value) -> str:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return '"' + str(value).replace("\\", "/").replace('"', '\\"') + '"'
+
+
+def write_config(cfg: Config, path: Path = CONFIG_PATH) -> None:
+    lines = ["# SelfOrg settings for this computer"]
+    for f in fields(Config):
+        line = f"{f.name} = {_toml_value(getattr(cfg, f.name))}"
+        if comment := _COMMENTS.get(f.name):
+            line += f"  # {comment}"
+        lines.append(line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def load_config(path: Path = CONFIG_PATH) -> Config:
     if not path.exists():
         cfg = Config(vault=_default_vault())
-        path.parent.mkdir(parents=True, exist_ok=True)
-        vault_str = str(cfg.vault).replace("\\", "/")
-        path.write_text(
-            "# SelfOrg settings for this computer\n"
-            f'vault = "{vault_str}"\n'
-            f'claude_model = "{cfg.claude_model}"\n'
-            f"stock_refresh_seconds = {cfg.stock_refresh_seconds}  # 0 = only refresh on demand\n",
-            encoding="utf-8",
-        )
+        write_config(cfg, path)
     else:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-        cfg = Config(
-            vault=Path(data.get("vault") or _default_vault()).expanduser(),
-            claude_model=data.get("claude_model", "sonnet"),
-            stock_refresh_seconds=int(data.get("stock_refresh_seconds", 60)),
-        )
+        defaults = Config(vault=_default_vault())
+        values = {}
+        for f in fields(Config):
+            default = getattr(defaults, f.name)
+            raw = data.get(f.name, default)
+            try:
+                values[f.name] = type(default)(raw) if f.name != "vault" else Path(raw or default).expanduser()
+            except (TypeError, ValueError):
+                values[f.name] = default
+        cfg = Config(**values)
     if env := os.environ.get("SELFORG_VAULT"):
         cfg.vault = Path(env).expanduser()
     return cfg

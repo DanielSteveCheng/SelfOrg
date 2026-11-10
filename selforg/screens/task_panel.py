@@ -10,6 +10,7 @@ from textual.message import Message
 from textual.widgets import Input, Label, ListItem, ListView, Static
 
 from selforg.core.tasks import PRIORITIES, Task, TaskStore, parse_text
+from selforg.screens.messages import TasksChanged
 from selforg.screens.toolbar import Toolbar, ToolbarHost
 
 
@@ -145,6 +146,7 @@ class TaskPanel(ToolbarHost, Vertical):
         self.query_one("#day-title", Static).update(
             f"Tasks · {when}, {self.day.strftime('%b %d')}   {done}/{len(self.tasks)} done"
         )
+        self.post_message(TasksChanged())
 
     def _selected(self) -> int | None:
         idx = self.query_one(ListView).index

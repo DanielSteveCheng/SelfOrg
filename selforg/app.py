@@ -22,12 +22,15 @@ class SelfOrgApp(App):
         Binding("4", "show_tab('learn')", "Learn"),
     ]
 
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, dev_mode: bool = False):
         super().__init__()
         self.config = config
+        self.dev_mode = dev_mode  # extra tools for testing, e.g. previewing weather animations
         config.vault.mkdir(parents=True, exist_ok=True)
         self.vault = Vault(config.vault)
         self.sub_title = str(config.vault)
+        if dev_mode:
+            self.title = "SelfOrg [dev mode]"
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -66,11 +69,13 @@ class SelfOrgApp(App):
 def main() -> None:
     parser = argparse.ArgumentParser(prog="selforg")
     parser.add_argument("--vault", type=Path, help="override the vault folder for this run")
+    parser.add_argument("--dev", action="store_true",
+                        help="dev mode: extra testing tools (e.g. preview every weather animation)")
     args = parser.parse_args()
     config = load_config()
     if args.vault:
         config.vault = args.vault
-    SelfOrgApp(config).run()
+    SelfOrgApp(config, dev_mode=args.dev).run()
 
 
 if __name__ == "__main__":
