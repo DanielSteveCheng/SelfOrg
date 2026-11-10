@@ -1,0 +1,119 @@
+"""Daily task lists stored as Markdown checkbox files.
+
+One file per day at <vault>/_tasks/YYYY-MM-DD.md, e.g.
+
+    # 2026-11-10
+    - [ ] Finish lab report !high due:2026-11-12
+    - [x] Read chapter 4
+
+Plain files keep the vault Obsidian-compatible and sync cleanly across machines.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+PRIORITIES = ("high", "normal", "low")
+_LINE_RE = re.compile(r"^\s*- \[( |x|X)\] (.*)$")
+_FILE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
+
+
+@dataclass
+class Task:
+    text: str
+    done: bool = False
+    priority: str = "normal"
+    due: date | None = None
+
+    def body(self) -> str:
+        """Task text plus tokens, without the checkbox (used for editing)."""
+        parts = [self.text]
+        if self.priority != "normal":
+            parts.append(f"!{self.priority}")
+        if self.due:
+            parts.append(f"due:{self.due.isoformat()}")
+        return " ".join(parts)
+
+    def to_line(self) -> str:
+        return f"- [{'x' if self.done else ' '}] {self.body()}"
+
+
+def _parse_due(token: str, ref: date) -> date | None:
+    value = token.lower()
+    if value == "today":
+        return ref
+    if value == "tomorrow":
+        return ref + timedelta(days=1)
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def parse_text(raw: str, ref: date | None = None) -> Task:
+    """Parse free text like 'Essay draft !high due:tomorrow' into a Task."""
+    ref = ref or date.today()
+    task = Task(text="")
+    words = []
+    for tok in raw.split():
+        if tok.lower() in ("!high", "!low"):
+            task.priority = tok[1:].lower()
+        elif tok.lower().startswith("due:") and (d := _parse_due(tok[4:], ref)):
+            task.due = d
+        else:
+            words.append(tok)
+    task.text = " ".join(words)
+    return task
+
+
+def parse_line(line: str) -> Task | None:
+    m = _LINE_RE.match(line)
+    if not m:
+        return None
+    task = parse_text(m.group(2))
+    task.done = m.group(1) in "xX"
+    return task
+
+
+class TaskStore:
+    def __init__(self, vault: Path):
+        self.dir = vault / "_tasks"
+
+    def path_for(self, day: date) -> Path:
+        return self.dir / f"{day.isoformat()}.md"
+
+    def load(self, day: date, today: date | None = None) -> list[Task]:
+        """Load a day's tasks. Opening today for the first time carries over
+        unfinished tasks from the most recent earlier day."""
+        today = today or date.today()
+        path = self.path_for(day)
+        if path.exists():
+            lines = path.read_text(encoding="utf-8").splitlines()
+            return [t for line in lines if (t := parse_line(line))]
+        if day == today and (prev := self._latest_before(day)):
+            carried = [t for t in self.load(prev, today) if not t.done]
+            if carried:
+                self.save(day, carried)
+            return carried
+        return []
+
+    def save(self, day: date, tasks: list[Task]) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        content = f"# {day.isoformat()}\n\n" + "".join(t.to_line() + "\n" for t in tasks)
+        tmp = self.path_for(day).with_suffix(".tmp")
+        tmp.write_text(content, encoding="utf-8")
+        tmp.replace(self.path_for(day))  # atomic: never leaves a half-written file to sync
+
+    def _latest_before(self, day: date) -> date | None:
+        if not self.dir.is_dir():
+            return None
+        days = [
+            date.fromisoformat(p.stem)
+            for p in self.dir.iterdir()
+            if _FILE_RE.match(p.name)
+        ]
+        earlier = [d for d in days if d < day]
+        return max(earlier) if earlier else None
