@@ -145,7 +145,10 @@ def test_conceal_hides_markers_and_keeps_length():
         text = shown(raw)
         assert text.rstrip() == expected, raw
         assert len(text) == len(raw), raw  # same length: cursor/wrap maths stay valid
-    assert shown("plain words") is None and shown("1. numbered") is None and shown("") is None
+    assert shown("plain words") is None and shown("") is None
+    assert shown("1. numbered") == "1. numbered"  # same text, but the number is styled
+    text, _ = conceal("only #exam here")
+    assert text.plain == "only #exam here" and any("73daca" in str(sp.style) for sp in text.spans)  # tag chip
 
 
 def test_conceal_styles_and_click_mapping():

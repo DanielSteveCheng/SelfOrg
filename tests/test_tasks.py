@@ -30,3 +30,15 @@ def test_past_day_does_not_carry(tmp_path):
     store = TaskStore(tmp_path)
     store.save(date(2026, 11, 8), [Task("x")])
     assert store.load(date(2026, 11, 9), today=REF) == []
+
+
+def test_open_due_dedupes_carried_tasks(tmp_path):
+    store = TaskStore(tmp_path)
+    friday = date(2026, 11, 13)
+    store.save(date(2026, 11, 9), [Task("Essay", due=friday), Task("Old done", due=friday, done=True)])
+    store.save(date(2026, 11, 10), [Task("Essay", due=friday), Task("Lab", due=date(2026, 11, 12))])
+    due = store.open_due()
+    assert [t.text for t in due[friday]] == ["Essay"]  # carried copy counted once; done tasks hidden
+    assert [t.text for t in due[date(2026, 11, 12)]] == ["Lab"]
+    store.save(date(2026, 11, 11), [Task("Essay", due=friday, done=True)])  # finished on the newest list
+    assert friday not in store.open_due()

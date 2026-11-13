@@ -110,6 +110,7 @@ class TaskPanel(ToolbarHost, Vertical):
             ("Up", "move(-1)", "Move up (shift+up)", "↑"),
             ("Down", "move(1)", "Move down (shift+down)", "↓"),
             ("Delete", "delete", "Delete selected task (d)", "Del"),
+            ("Review", "weekly_review", "Weekly review: Claude sums up your week and plans the next one", "Rev"),
         )
         yield Input(placeholder="Add a task…  (!high / !low, due:tomorrow) then Enter", id="new-task")
         yield ListView(id="tasks")
@@ -199,6 +200,9 @@ class TaskPanel(ToolbarHost, Vertical):
             event.stop()
 
     # ---- actions ----------------------------------------------------------
+
+    def action_weekly_review(self) -> None:
+        self.app.action_weekly_review()
 
     def action_focus_input(self) -> None:
         self.editing = None

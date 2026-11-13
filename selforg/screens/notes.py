@@ -35,6 +35,7 @@ class NotesView(ToolbarHost, Vertical):
         Binding("ctrl+f,slash", "search", "Search"),
         Binding("g", "make_guide", "Study guide"),
         Binding("t", "show_trash", "Trash"),
+        Binding("number_sign", "show_tags", "Tags"),
         Binding("c", "make_cards", "Flashcards"),
         Binding("s", "make_sheet", "Cheat sheet"),
         Binding("ctrl+r", "toggle_preview", "Preview"),
@@ -75,19 +76,22 @@ class NotesView(ToolbarHost, Vertical):
 
     def compose(self) -> ComposeResult:
         yield Toolbar(
-            ("+ Note", "new_note", "New note in the selected folder (n)"),
-            ("+ Folder", "new_folder", "New folder in the selected folder (f)"),
-            ("Rename/Move", "rename", "Rename or move the selected item (r)"),
-            ("Delete", "trash", "Move the selected item to the trash (x)"),
-            ("Trash", "show_trash", "See deleted items: restore them or send them to the Recycle Bin (t)"),
-            ("Search", "search", "Search all notes (ctrl+f or /)"),
-            ("Guide", "make_guide", "Claude: make a study guide from the selected note or folder (g)"),
-            ("Cards", "make_cards", "Claude: make flashcards from the selected note or folder (c)"),
-            ("Sheet", "make_sheet", "Claude: make a printable cheat sheet from the selected note or folder (s)"),
-            ("Organize", "organize", "Claude: tidy up the open note (headings, bullets, bold terms). Shows a preview first"),
+            ("+ Note", "new_note", "New note in the selected folder (n)", "+N"),
+            ("+ Folder", "new_folder", "New folder in the selected folder (f)", "+F"),
+            ("Rename/Move", "rename", "Rename or move the selected item (r)", "Ren"),
+            ("Delete", "trash", "Move the selected item to the trash (x)", "Del"),
+            ("Trash", "show_trash", "See deleted items: restore them or send them to the Recycle Bin (t)", "Bin"),
+            ("Search", "search", "Search all notes (ctrl+f or /)", "Find"),
+            ("Tags", "show_tags", "Browse your #tags and the notes that use them (#)", "#"),
+            ("Guide", "make_guide", "Claude: make a study guide from the selected note or folder (g)", "Gd"),
+            ("Cards", "make_cards", "Claude: make flashcards from the selected note or folder (c)", "Cd"),
+            ("Sheet", "make_sheet", "Claude: make a printable cheat sheet from the selected note or folder (s)", "Sh"),
+            ("Organize", "organize", "Claude: tidy up the open note (headings, bullets, bold terms). Shows a preview first", "Org"),
+            ("Export", "export", "Save the open note as Word, PDF or a web page (to Downloads)", "Exp"),
+            ("Syllabus", "import_syllabus", "Import a syllabus: Claude adds its dates, tasks and grading", "Syl"),
             None,
-            ("Edit/Preview", "toggle_preview", "Switch between editing and rendered preview (ctrl+r)"),
-            ("Save", "save", "Save now (ctrl+s); notes also autosave"),
+            ("Edit/Preview", "toggle_preview", "Switch between editing and rendered preview (ctrl+r)", "View"),
+            ("Save", "save", "Save now (ctrl+s); notes also autosave", "Save"),
         )
         with Horizontal(id="notes-body"):
             yield NoteTree(self.vault.root)
@@ -378,15 +382,60 @@ class NotesView(ToolbarHost, Vertical):
 
     def action_make_guide(self) -> None:
         if target := self._study_target():
-            self.app.query_one("StudyView").start_generation("guide", target)
+            self.app.query_one("StudyView").action_new(target, kind="guide")  # form: notes for Claude
 
     def action_make_cards(self) -> None:
         if target := self._study_target():
-            self.app.query_one("StudyView").start_generation("cards", target)
+            self.app.query_one("StudyView").action_new(target, kind="cards")
 
     def action_make_sheet(self) -> None:
         if target := self._study_target():
             self.app.query_one("StudyView").action_new(target, kind="sheet")  # asks for format & sides
+
+    def action_show_tags(self, selected: str | None = None) -> None:
+        from selforg.screens.tags import TagsDialog
+
+        async def done(choice) -> None:
+            if choice:
+                await self.open_note(*choice)
+
+        self.save_now()
+        self.app.push_screen(TagsDialog(self.vault, selected), done)
+
+    def action_import_syllabus(self) -> None:
+        self.app.action_import_syllabus()
+
+    def action_export(self) -> None:
+        from selforg.screens.export_dialog import ExportDialog
+
+        if self.current is None:
+            self.app.notify("Open a note first, then click Export.", severity="warning")
+            return
+        self.save_now()
+        note = self.current
+
+        def done(choice: dict | None) -> None:
+            if choice:
+                self.app.notify(f"Exporting {note.stem}…", timeout=2)
+                self._export(note, choice["format"], choice["folder"])
+
+        self.app.push_screen(ExportDialog(note), done)
+
+    @work(thread=True, group="export")
+    def _export(self, note: Path, fmt: str, folder: Path) -> None:
+        from selforg.core import export
+        try:
+            out, error = export.export_note(note, fmt, folder), None
+        except (export.ExportError, OSError, ValueError) as err:
+            out, error = None, str(err)
+        self.app.call_from_thread(self._exported, out, error)
+
+    def _exported(self, out: Path | None, error: str | None) -> None:
+        if error:
+            self.app.notify(error, title="Export failed", severity="error", timeout=10)
+            return
+        self.app.notify(f"Saved {out.name} to {out.parent}", title="Exported", timeout=8)
+        self.app.open_url(out.as_uri())
 
     def action_show_trash(self) -> None:
         from selforg.screens.trash import TrashScreen

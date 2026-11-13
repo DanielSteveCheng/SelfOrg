@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 
+from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import Footer, Header, Static, TabbedContent, TabPane, Tabs
@@ -13,6 +14,8 @@ from selforg.core.vault import Vault
 from selforg.core import claude, skills
 from selforg.screens.notes import NotesView
 from selforg.screens.learn import LearnView
+from selforg.screens.ask import AskView
+from selforg.screens.grades import GradesView
 from selforg.screens.map import MapView
 from selforg.screens.study import StudyView
 from selforg.screens.today import TodayView
@@ -26,6 +29,8 @@ class SelfOrgApp(App):
         Binding("3", "show_tab('study')", "Study"),
         Binding("4", "show_tab('learn')", "Learn"),
         Binding("5", "show_tab('map')", "Map"),
+        Binding("6", "show_tab('ask')", "Ask"),
+        Binding("7", "show_tab('grades')", "Grades"),
     ]
 
     def __init__(self, config: Config, dev_mode: bool = False):
@@ -51,6 +56,10 @@ class SelfOrgApp(App):
                 yield LearnView(self.vault, self.config.claude_model)
             with TabPane("Map", id="map"):
                 yield MapView(self.vault)
+            with TabPane("Ask", id="ask"):
+                yield AskView(self.vault, self.config.claude_model)
+            with TabPane("Grades", id="grades"):
+                yield GradesView(self.vault)
         yield Footer()
 
     def action_show_tab(self, tab: str) -> None:
@@ -65,8 +74,77 @@ class SelfOrgApp(App):
             self._focus_pane(event.pane.id)
 
     def _focus_pane(self, tab: str) -> None:
-        targets = self.query_one(f"#{tab}", TabPane).query("MapCanvas, ListView, Tree, DataTable")
+        pane = self.query_one(f"#{tab}", TabPane)
+        # Ask: start in the question box. Others: the main list / tree / map.
+        targets = pane.query("#question") or pane.query("MapCanvas, ListView, Tree, DataTable")
         (targets.first() if targets else self.query_one(TabbedContent).query_one(Tabs)).focus()
+
+    def on_mount(self) -> None:
+        if self.config.notifications:
+            self.set_interval(30, self.check_reminders)
+            self.set_timer(5, self.check_reminders)  # soon after start-up too
+
+    def action_weekly_review(self) -> None:
+        """Write this week's review note (in the background) and open it."""
+        self.notify("Writing your weekly review… (about 20–40 seconds)", title="Weekly review", timeout=6)
+
+        def work() -> None:
+            from selforg.core import weekly
+            try:
+                path, warning = weekly.write_review(self.config.vault, self.config.claude_model)
+                error = None
+            except OSError as err:
+                path, warning, error = None, None, str(err)
+            self.call_from_thread(self._review_written, path, warning, error)
+
+        self.run_worker(work, thread=True, group="weekly", exclusive=True)
+
+    def _review_written(self, path, warning, error) -> None:
+        if error:
+            self.notify(error, title="Weekly review failed", severity="error", timeout=10)
+            return
+        if warning:
+            self.notify(f"Claude couldn't write the summary ({warning}); saved just the numbers.",
+                        severity="warning", timeout=10)
+        self.refresh_views()
+        self.navigate_to("note", path, path.stem)
+
+    def action_import_syllabus(self) -> None:
+        """Pick a syllabus file; Claude extracts dates and grading; review, then import."""
+        from selforg.screens.syllabus import start_syllabus_import
+        start_syllabus_import(self)
+
+    def check_reminders(self) -> None:
+        """Send desktop notifications that are due (events soon, tasks due, weekly review)."""
+        from datetime import date, datetime, time
+        from selforg.core import reminders
+        from selforg.core.events import CalendarStore
+        from selforg.core.tasks import TaskStore
+
+        now = datetime.now()
+        today = now.date()
+        try:
+            events = CalendarStore(self.config.vault).on(today)
+            due = TaskStore(self.config.vault).open_due()
+        except OSError:
+            return
+        due_today = due.get(today, [])
+        overdue = [t for d, tasks in due.items() if d < today for t in tasks]
+        todo = reminders.due_reminders(
+            now, events, due_today, overdue, self.config.remind_minutes_before,
+            reminders.parse_time(self.config.task_reminder_time), reminders.load_sent(today))
+        if not todo:
+            return
+        reminders.mark_sent([r.key for r in todo], today)
+        for r in todo:
+            self.notify(r.message, title=r.title, timeout=12)
+        self._send_desktop(todo)
+
+    @work(thread=True, group="notify")
+    def _send_desktop(self, todo) -> None:
+        from selforg.core import notify
+        for r in todo:
+            notify.send(r.title, r.message)
 
     def refresh_views(self) -> None:
         """Re-read the vault everywhere (after a restore, emptying the trash, etc.)."""
@@ -80,12 +158,20 @@ class SelfOrgApp(App):
             self.call_later(learn_view.reload)
         for map_view in self.query(MapView):
             map_view.rebuild()
+        for grades_view in self.query(GradesView):
+            self.call_later(grades_view.reload)
+        from selforg.screens.calendar_panel import CalendarPanel
+        from selforg.screens.task_panel import TaskPanel
+        for panel in self.query(TaskPanel):
+            self.call_later(panel.reload)
+        for cal in self.query(CalendarPanel):
+            self.call_later(cal.refresh_view)
 
-    def navigate_to(self, kind: str, path: Path, label: str = "") -> None:
+    def navigate_to(self, kind: str, path: Path, label: str = "", line: int | None = None) -> None:
         """Jump to an item in the tab that owns it (used by the knowledge web)."""
         if kind in ("note", "guide"):
             self.action_show_tab("notes")
-            self.call_later(self.query_one(NotesView).open_note, path)
+            self.call_later(self.query_one(NotesView).open_note, path, line if line and line > 0 else None)
         elif kind == "folder":
             self.action_show_tab("notes")
             self.query_one(NotesView).tree.focus()
@@ -97,6 +183,9 @@ class SelfOrgApp(App):
             study.select_path(path)
             hint = "Press Enter to review" if kind == "cards" else "Press o to open / print"
             self.notify(f"{label}: {hint}", timeout=4)
+        elif kind == "tag":
+            self.action_show_tab("notes")
+            self.query_one(NotesView).action_show_tags(label)
         elif kind == "learn":
             self.action_show_tab("learn")
             self.call_later(self.query_one(LearnView).select_topic, path.parent.name)

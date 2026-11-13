@@ -82,8 +82,9 @@ class TodayView(Horizontal):
     def on_tasks_changed(self, message: TasksChanged) -> None:
         message.stop()
         calendars = self.query(CalendarPanel)  # may not be mounted yet during startup
-        if calendars:
-            calendars.first().refresh_cells()
+        if calendars and calendars.first().is_mounted:
+            # Redraw everything: task dots and due dates can change in any view.
+            self.call_later(calendars.first().refresh_view)
 
     async def action_shift_day(self, delta: int) -> None:
         await self.set_day(self.day + timedelta(days=delta))

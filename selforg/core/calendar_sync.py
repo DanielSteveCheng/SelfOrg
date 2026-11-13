@@ -1,0 +1,237 @@
+"""Read-only sync of Google Calendar / Outlook calendars into the SelfOrg calendar.
+
+Both services give each calendar a private "secret iCal address" (an .ics link).
+You add those links once; they're stored in the vault so every computer has them:
+
+    <vault>/_calendar/feeds.json              [{"id", "name", "url", "color", "enabled"}]
+    <vault>/_calendar/_imported/<id>.md       expanded events (same line format as your own)
+
+Syncing downloads each calendar, expands repeating events (RRULE / EXDATE /
+moved occurrences, any time zone incl. Outlook's Windows names) into individual
+days between SYNC_PAST and SYNC_FUTURE, converts times to this computer's time
+zone, and rewrites the cache file. If a download fails, the last good copy stays.
+
+Two-way sync (creating events in Google/Outlook from the app) needs OAuth app
+registrations and isn't implemented; see the README.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import urllib.error
+import urllib.request
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+from selforg.core.events import DEFAULT_COLOR, EVENT_COLORS, Event
+
+FEEDS_FILE = Path("_calendar") / "feeds.json"
+IMPORT_DIR = Path("_calendar") / "_imported"
+SYNC_PAST = timedelta(days=90)
+SYNC_FUTURE = timedelta(days=400)
+_HEADERS = {"User-Agent": "SelfOrg calendar sync"}
+_SYNCED_RE = re.compile(r"<!-- synced (\S+) · (\d+) events -->")
+
+
+class SyncError(RuntimeError):
+    pass
+
+
+@dataclass
+class Feed:
+    id: str
+    name: str
+    url: str
+    color: str = "blue"
+    enabled: bool = True
+
+
+# ---- the list of subscribed calendars ---------------------------------------------
+
+def load_feeds(vault_root: Path) -> list[Feed]:
+    path = vault_root / FEEDS_FILE
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    feeds = []
+    for item in raw if isinstance(raw, list) else []:
+        try:
+            feeds.append(Feed(str(item["id"]), str(item["name"]), str(item["url"]),
+                              item.get("color", "blue") if item.get("color") in EVENT_COLORS else "blue",
+                              bool(item.get("enabled", True))))
+        except (KeyError, TypeError):
+            continue
+    return feeds
+
+
+def save_feeds(vault_root: Path, feeds: list[Feed]) -> None:
+    path = vault_root / FEEDS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps([asdict(f) for f in feeds], indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def normalize_url(url: str) -> str:
+    url = url.strip().strip("\"'")
+    if url.lower().startswith("webcal://"):
+        url = "https://" + url[len("webcal://"):]
+    if not re.match(r"^https?://", url, re.I):
+        raise SyncError("That doesn't look like a calendar link. It should start with https:// or webcal://")
+    return url
+
+
+def add_feed(vault_root: Path, name: str, url: str, color: str = "blue") -> Feed:
+    name = name.strip() or "Calendar"
+    url = normalize_url(url)
+    feeds = load_feeds(vault_root)
+    if any(f.url == url for f in feeds):
+        raise SyncError("That calendar is already added.")
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "calendar"
+    feed = Feed(f"{slug}-{hashlib.sha1(url.encode()).hexdigest()[:6]}", name, url,
+                color if color in EVENT_COLORS else "blue")
+    save_feeds(vault_root, feeds + [feed])
+    return feed
+
+
+def remove_feed(vault_root: Path, feed_id: str) -> None:
+    save_feeds(vault_root, [f for f in load_feeds(vault_root) if f.id != feed_id])
+    cache = vault_root / IMPORT_DIR / f"{feed_id}.md"
+    if cache.exists():
+        cache.unlink()  # derived data: the events still live in Google / Outlook
+
+
+def update_feed(vault_root: Path, feed: Feed) -> None:
+    save_feeds(vault_root, [feed if f.id == feed.id else f for f in load_feeds(vault_root)])
+
+
+def last_synced(vault_root: Path, feed_id: str) -> tuple[datetime | None, int]:
+    """(when it last synced successfully, how many events) from the cache header."""
+    path = vault_root / IMPORT_DIR / f"{feed_id}.md"
+    try:
+        with path.open(encoding="utf-8") as f:
+            m = _SYNCED_RE.search(f.readline())
+    except OSError:
+        return None, 0
+    if not m:
+        return None, 0
+    try:
+        return datetime.fromisoformat(m.group(1)), int(m.group(2))
+    except ValueError:
+        return None, 0
+
+
+# ---- download + parse ---------------------------------------------------------------
+
+def fetch_ics(url: str, timeout: float = 20) -> bytes:
+    req = urllib.request.Request(normalize_url(url), headers=_HEADERS)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read(20 * 1024 * 1024 + 1)
+    except urllib.error.HTTPError as err:
+        if err.code in (401, 403, 404):
+            raise SyncError(f"The calendar link was refused (HTTP {err.code}). It may have been reset; "
+                            "copy the secret iCal address again.") from None
+        raise SyncError(f"The calendar server returned HTTP {err.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as err:
+        raise SyncError(f"Couldn't reach the calendar (offline?): {getattr(err, 'reason', err)}") from None
+    if len(data) > 20 * 1024 * 1024:
+        raise SyncError("That calendar is too large (over 20 MB)")
+    if b"BEGIN:VCALENDAR" not in data[:2000].upper():
+        raise SyncError("That link didn't return a calendar. Use the *iCal / ICS* address, not the web page link.")
+    return data
+
+
+LOCAL_TZ = None  # None = this computer's time zone (tests pin it)
+
+
+def _local(dt: datetime) -> datetime:
+    """Aware -> this computer's local time (naive). Floating times are kept as-is."""
+    return dt.astimezone(LOCAL_TZ).replace(tzinfo=None) if dt.tzinfo else dt
+
+
+def parse_events(ics: bytes, feed: Feed, start: date, end: date) -> list[Event]:
+    import icalendar
+    import recurring_ical_events
+
+    try:
+        cal = icalendar.Calendar.from_ical(ics)
+        occurrences = recurring_ical_events.of(cal, skip_bad_series=True).between(start, end)
+    except Exception as err:  # malformed feeds
+        raise SyncError(f"Couldn't read that calendar: {err}") from None
+    events: list[Event] = []
+    for occ in occurrences:
+        if str(occ.get("STATUS", "")).upper() == "CANCELLED":
+            continue
+        title = " ".join(str(occ.get("SUMMARY", "") or "(no title)").split()) or "(no title)"
+        location = " ".join(str(occ.get("LOCATION", "") or "").split())
+        s = occ["DTSTART"].dt
+        e = occ["DTEND"].dt if occ.get("DTEND") else None
+        if e is None and occ.get("DURATION"):
+            e = s + occ["DURATION"].dt
+        base = dict(title=title, location=location, color=feed.color, feed=feed.id)
+        if not isinstance(s, datetime):  # all-day (DTEND is exclusive)
+            last = (e - timedelta(days=1)) if isinstance(e, date) and not isinstance(e, datetime) and e > s else s
+            day = s
+            while day <= last:
+                events.append(Event(day, **base))
+                day += timedelta(days=1)
+            continue
+        s = _local(s)
+        e = _local(e) if isinstance(e, datetime) else None
+        if e is None or e <= s:
+            events.append(Event(s.date(), start=s.time().replace(second=0, microsecond=0), **base))
+            continue
+        # Split events that run past midnight into one piece per day.
+        day = s.date()
+        while day <= e.date():
+            first, last_day = day == s.date(), day == e.date()
+            if last_day and e.time() == time(0) and not first:
+                break
+            if not first and not last_day:
+                events.append(Event(day, **base))  # a full day in the middle: all-day
+            else:
+                seg_start = s.time() if first else time(0)
+                seg_end = e.time() if last_day else time(23, 59)
+                if seg_end <= seg_start:
+                    seg_end = time(23, 59)
+                events.append(Event(day, start=seg_start.replace(second=0, microsecond=0),
+                                    end=seg_end.replace(second=0, microsecond=0), **base))
+            day += timedelta(days=1)
+    return sorted(events, key=lambda ev: ev.sort_key)
+
+
+def sync_feed(vault_root: Path, feed: Feed, today: date | None = None, fetch=fetch_ics) -> int:
+    """Download one calendar and rewrite its cache. Returns the number of events."""
+    today = today or date.today()
+    events = parse_events(fetch(feed.url), feed, today - SYNC_PAST, today + SYNC_FUTURE)
+    out = vault_root / IMPORT_DIR / f"{feed.id}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    header = (f"<!-- synced {datetime.now().isoformat(timespec='seconds')} · {len(events)} events -->\n"
+              f"# {feed.name} (read-only copy of a subscribed calendar; edits here are overwritten)\n\n")
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(header + "".join(e.to_line() + "\n" for e in events), encoding="utf-8")
+    tmp.replace(out)
+    return len(events)
+
+
+def sync_all(vault_root: Path, fetch=fetch_ics) -> dict[str, str | None]:
+    """Sync every enabled calendar. Returns {feed id: error message or None}."""
+    results: dict[str, str | None] = {}
+    for feed in load_feeds(vault_root):
+        if not feed.enabled:
+            continue
+        try:
+            sync_feed(vault_root, feed, fetch=fetch)
+            results[feed.id] = None
+        except SyncError as err:
+            results[feed.id] = str(err)
+    return results
+
+
+__all__ = ["DEFAULT_COLOR", "Feed", "SyncError", "add_feed", "fetch_ics", "last_synced", "load_feeds",
+           "parse_events", "remove_feed", "save_feeds", "sync_all", "sync_feed", "update_feed"]

@@ -14,10 +14,10 @@ from textual.widget import Widget
 
 from selforg.core.graph import Graph
 
-GLYPHS = {"note": "●", "folder": "■", "guide": "◆", "cards": "▲", "sheet": "▣", "learn": "★"}
+GLYPHS = {"note": "●", "folder": "■", "guide": "◆", "cards": "▲", "sheet": "▣", "learn": "★", "tag": "#"}
 COLORS = {"note": "#7aa2f7", "folder": "#8b93a3", "guide": "#9ece6a", "cards": "#e0af68",
-          "sheet": "#bb9af7", "learn": "#f7768e"}
-EDGE_COLORS = {"link": "#3d59a1", "folder": "#3b4048", "source": "#7a6a3a", "topic": "#7a3a4a"}
+          "sheet": "#bb9af7", "learn": "#f7768e", "tag": "#73daca"}
+EDGE_COLORS = {"link": "#3d59a1", "folder": "#3b4048", "source": "#7a6a3a", "topic": "#7a3a4a", "tag": "#2f5f58"}
 HIGHLIGHT = "#e6e9ef"
 _BRAILLE = {(0, 0): 0x01, (0, 1): 0x02, (0, 2): 0x04, (1, 0): 0x08,
             (1, 1): 0x10, (1, 2): 0x20, (0, 3): 0x40, (1, 3): 0x80}

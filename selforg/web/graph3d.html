@@ -37,6 +37,7 @@
   <b>Knowledge web</b>
   <input id="search" placeholder="Find…  (Enter)" size="18">
   <button id="folders" class="on" title="Show folder hubs">Folders</button>
+  <button id="tags" class="on" title="Show #tag hubs">Tags</button>
   <button id="reload" title="Rebuild from the vault">Reload</button>
   <span id="help">Click a node to fly to it and open it in SelfOrg · drag to rotate · scroll to zoom</span>
 </div>
@@ -46,11 +47,11 @@
 
 <script>
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
-const COLORS = { note: "#7aa2f7", folder: "#8b93a3", guide: "#9ece6a", cards: "#e0af68", sheet: "#bb9af7", learn: "#f7768e" };
-const NAMES = { note: "Note", folder: "Folder", guide: "Study guide", cards: "Flashcards", sheet: "Cheat sheet", learn: "Learn skill" };
-const LINK_COLORS = { link: "#5a7bd8", folder: "#4a5160", source: "#c49a3c", topic: "#d0566e" };
-const OPENS = { note: "Notes", guide: "Notes", folder: "Notes", cards: "Study", sheet: "Study", learn: "Learn" };
-let full = { nodes: [], links: [] }, showFolders = true, selected = null, fitted = false;
+const COLORS = { note: "#7aa2f7", folder: "#8b93a3", guide: "#9ece6a", cards: "#e0af68", sheet: "#bb9af7", learn: "#f7768e", tag: "#73daca" };
+const NAMES = { note: "Note", folder: "Folder", guide: "Study guide", cards: "Flashcards", sheet: "Cheat sheet", learn: "Learn skill", tag: "Tag" };
+const LINK_COLORS = { link: "#5a7bd8", folder: "#4a5160", source: "#c49a3c", topic: "#d0566e", tag: "#3f8f84" };
+const OPENS = { note: "Notes", guide: "Notes", folder: "Notes", cards: "Study", sheet: "Study", learn: "Learn", tag: "Notes" };
+let full = { nodes: [], links: [] }, showFolders = true, showTags = true, selected = null, fitted = false;
 const highlight = new Set(), highlightLinks = new Set();
 
 document.getElementById("legend").innerHTML = Object.entries(COLORS)
@@ -133,7 +134,7 @@ async function openInApp(node) {
 }
 
 function applyData() {
-  const nodes = full.nodes.filter(n => showFolders || n.kind !== "folder").map(n => ({ ...n }));
+  const nodes = full.nodes.filter(n => (showFolders || n.kind !== "folder") && (showTags || n.kind !== "tag")).map(n => ({ ...n }));
   const keep = new Set(nodes.map(n => n.id));
   const links = full.links.filter(l => keep.has(l.source) && keep.has(l.target)).map(l => ({ ...l }));
   highlight.clear(); highlightLinks.clear(); info.style.display = "none";
@@ -148,6 +149,7 @@ async function load() {
 }
 
 document.getElementById("folders").onclick = (e) => { showFolders = !showFolders; e.target.classList.toggle("on", showFolders); applyData(); };
+document.getElementById("tags").onclick = (e) => { showTags = !showTags; e.target.classList.toggle("on", showTags); applyData(); };
 document.getElementById("reload").onclick = () => load().then(() => toast("Reloaded from your vault"));
 document.getElementById("search").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;

@@ -31,6 +31,9 @@ class Config:
     weather_location: str = ""  # city ("Raleigh, NC") or "lat,lon"; empty = detect from IP
     temperature_unit: str = "fahrenheit"  # or "celsius"
     weather_refresh_minutes: int = 30
+    notifications: bool = True  # desktop notifications for events, due tasks and the weekly review
+    remind_minutes_before: int = 10  # how long before a timed event to notify
+    task_reminder_time: str = "08:00"  # when to send the daily "due today" summary
 
 
 # Comments written next to each setting in a new config file.
@@ -39,11 +42,16 @@ _COMMENTS = {
     "stock_refresh_seconds": "0 = only refresh on demand",
     "weather_location": 'e.g. "Raleigh, NC" or "35.78,-78.64"; empty = detect from your internet connection',
     "temperature_unit": '"fahrenheit" or "celsius"',
+    "notifications": "true / false: Windows notifications for events, due tasks, weekly review",
+    "remind_minutes_before": "notify this many minutes before timed events",
+    "task_reminder_time": "24-hour time for the daily tasks-due summary",
 }
 
 
 def _toml_value(value) -> str:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
         return str(value)
     return '"' + str(value).replace("\\", "/").replace('"', '\\"') + '"'
 
@@ -71,7 +79,12 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
             default = getattr(defaults, f.name)
             raw = data.get(f.name, default)
             try:
-                values[f.name] = type(default)(raw) if f.name != "vault" else Path(raw or default).expanduser()
+                if f.name == "vault":
+                    values[f.name] = Path(raw or default).expanduser()
+                elif isinstance(default, bool):  # bool("false") would be True
+                    values[f.name] = raw if isinstance(raw, bool) else str(raw).strip().lower() in ("true", "yes", "1", "on")
+                else:
+                    values[f.name] = type(default)(raw)
             except (TypeError, ValueError):
                 values[f.name] = default
         cfg = Config(**values)

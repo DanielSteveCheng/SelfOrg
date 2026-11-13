@@ -14,7 +14,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Label, Select, Static
+from textual.widgets import Button, DataTable, Input, Label, Select, Static
 
 from selforg.core import claude, srs, study
 from selforg.core.study import StudyItem
@@ -53,15 +53,18 @@ class GenerateDialog(ModalScreen):
     """
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, vault: Vault, target: Path | None = None, kind: str = "cards"):
+    def __init__(self, vault: Vault, target: Path | None = None, kind: str = "cards",
+                 fmt: str = "letter", sides: int = 2, instructions: str = "", title: str = ""):
         super().__init__()
         self.vault, self.target, self.kind = vault, target, kind
+        self.fmt, self.sides, self.instructions = fmt, int(sides or 2), instructions
+        self.title_text = title or "Make study material with Claude"
 
     def compose(self) -> ComposeResult:
         from selforg.screens.notes import NoteTree
 
         with Vertical():
-            yield Static("[b]Make study material with Claude[/b]")
+            yield Static(f"[b]{self.title_text}[/b]")
             yield Label("What to make")
             yield Select([(label, k) for k, label in KINDS.items()], value=self.kind, allow_blank=False, id="kind")
             if self.target is None:
@@ -71,8 +74,13 @@ class GenerateDialog(ModalScreen):
                 yield Label(f"From: {self.vault.rel(self.target)}")
             yield Label("Cheat sheet format / sides", id="sheet-label")
             with Horizontal(classes="row", id="sheet-row"):
-                yield Select(SHEET_FORMATS, value="letter", allow_blank=False, id="format")
-                yield Select([("Both sides", 2), ("One side", 1)], value=2, allow_blank=False, id="sides")
+                yield Select(SHEET_FORMATS, value=self.fmt if self.fmt in dict((v, k) for k, v in SHEET_FORMATS)
+                             else "letter", allow_blank=False, id="format")
+                yield Select([("Both sides", 2), ("One side", 1)], value=2 if self.sides != 1 else 1,
+                             allow_blank=False, id="sides")
+            yield Label("Notes for Claude (optional): anything to focus on, skip, or do differently")
+            yield Input(self.instructions, id="instructions",
+                        placeholder="e.g. focus on chapter 3 formulas · skip the history part · max 20 cards")
             yield Static("", id="error")
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
@@ -103,8 +111,12 @@ class GenerateDialog(ModalScreen):
                 return
             target = Path(node.data.path)
         self.dismiss({"kind": self.query_one("#kind", Select).value, "target": target,
+                      "instructions": self.query_one("#instructions", Input).value.strip(),
                       "format": self.query_one("#format", Select).value,
                       "sides": self.query_one("#sides", Select).value})
+
+    def on_input_submitted(self) -> None:
+        self.query_one("#go", Button).press()
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -354,7 +366,8 @@ class StudyView(ToolbarHost, Horizontal):
 
     # ---- generation (background jobs) -----------------------------------------
 
-    def start_generation(self, kind: str, target: Path, fmt: str = "letter", sides: int = 2) -> None:
+    def start_generation(self, kind: str, target: Path, fmt: str = "letter", sides: int = 2,
+                         instructions: str = "") -> None:
         job = next(self._job_ids)
         what = KINDS[kind].lower()
         self.jobs[job] = f"{what} from {self.vault.rel(target)}"
@@ -362,19 +375,20 @@ class StudyView(ToolbarHost, Horizontal):
         self._update_jobs()
         self.app.notify(f"Claude is making a {what} from {self.vault.rel(target)}… "
                         "You can keep working; this can take a minute.", timeout=6)
-        self._run_job(job, kind, target, fmt, sides)
+        self._run_job(job, kind, target, fmt, sides, instructions)
 
     @work(thread=True)
-    def _run_job(self, job: int, kind: str, target: Path, fmt: str, sides: int) -> None:
+    def _run_job(self, job: int, kind: str, target: Path, fmt: str, sides: int, instructions: str = "") -> None:
         try:
             if kind == "guide":
-                path = study.make_guide(self.vault, target, self.model)
+                path = study.make_guide(self.vault, target, self.model, instructions=instructions)
                 msg = f"Study guide ready: {self.vault.rel(path)}"
             elif kind == "cards":
-                _, _, n = study.make_flashcards(self.vault, target, self.model)
+                _, _, n = study.make_flashcards(self.vault, target, self.model, instructions=instructions)
                 msg = f"Flashcards ready: {n} cards from {self.vault.rel(target)}. Review them in the Study tab."
             else:
-                md, _ = study.make_cheatsheet(self.vault, target, self.model, fmt=fmt, sides=int(sides))
+                md, _ = study.make_cheatsheet(self.vault, target, self.model, fmt=fmt, sides=int(sides),
+                                              instructions=instructions)
                 msg = f"Cheat sheet ready: {self.vault.rel(md)}. Select it and press Open to print."
             self.app.call_from_thread(self._job_done, job, msg, None)
         except (claude.ClaudeError, study.StudyError, OSError) as err:
@@ -400,12 +414,14 @@ class StudyView(ToolbarHost, Horizontal):
 
     # ---- actions --------------------------------------------------------------
 
-    def action_new(self, target: Path | None = None, kind: str = "cards") -> None:
+    def action_new(self, target: Path | None = None, kind: str = "cards", fmt: str = "letter",
+                   sides: int = 2, instructions: str = "", title: str = "") -> None:
         def done(choice: dict | None) -> None:
             if choice:
-                self.start_generation(choice["kind"], choice["target"], choice["format"], choice["sides"])
+                self.start_generation(choice["kind"], choice["target"], choice["format"], choice["sides"],
+                                      choice.get("instructions", ""))
 
-        self.app.push_screen(GenerateDialog(self.vault, target, kind), done)
+        self.app.push_screen(GenerateDialog(self.vault, target, kind, fmt, sides, instructions, title), done)
 
     def action_primary(self) -> None:
         item = self.selected()
@@ -465,7 +481,9 @@ class StudyView(ToolbarHost, Horizontal):
             self.app.notify("Couldn't find the notes this came from. Use + New instead.", severity="warning")
             return
         fmt, sides = item.extra.get("format", "letter"), int(item.extra.get("sides", 2) or 2)
-        self.start_generation(item.kind, target, fmt, sides)
+        # Reopen the form with the same settings and notes, so they can be tweaked first.
+        self.action_new(target, item.kind, fmt, sides, item.extra.get("instructions", ""),
+                        title=f"Regenerate: {item.title}")
 
     def action_delete(self) -> None:
         item = self.selected()

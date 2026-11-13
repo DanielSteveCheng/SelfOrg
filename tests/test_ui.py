@@ -320,8 +320,11 @@ async def study_main():
     state.STATE_PATH = Path(tempfile.mkdtemp()) / "state.json"
     calls = []
 
+    systems = []
+
     def fake_ask(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0):
         calls.append(prompt)
+        systems.append(system_prompt)
         if json_schema:
             return claude_mod.ClaudeResult("", {"title": "Hashing", "cards": [
                 {"front": "What is a hash table?", "back": "Maps keys to buckets", "hint": "buckets"},
@@ -348,8 +351,13 @@ async def study_main():
                 break
             await pilot.press("down"); await pilot.pause()
         check("selected note", notes.selected_path() == vault / "CS201" / "lec4.md")
-        await pilot.click(btn(app, "make_cards")); await pilot.pause(0.5)
-        await pilot.press("g"); await pilot.pause(0.5)  # study guide via key
+        await pilot.click(btn(app, "make_cards")); await pilot.pause(0.3)
+        check("cards opens form", isinstance(app.screen, GenerateDialog) and app.screen.query_one("#kind").value == "cards")
+        app.screen.query_one("#instructions").value = "focus on collisions, max 10 cards"
+        await pilot.click("#go"); await pilot.pause(0.3)
+        await pilot.press("g"); await pilot.pause(0.3)  # study guide via key: also opens the form
+        await pilot.pause(0.6)
+        await pilot.click("#go"); await pilot.pause(0.3)
         study_view = app.query_one(StudyView)
         for _ in range(20):
             if not study_view.jobs:
@@ -357,6 +365,9 @@ async def study_main():
             await pilot.pause(0.2)
         check("jobs finished", not study_view.jobs and len(calls) == 2)
         out = vault / "CS201" / "study"
+        check("notes for Claude reach the prompt", any("focus on collisions, max 10 cards" in sp for sp in systems))
+        deck_json = json.loads((vault / "CS201" / "study" / "lec4 - flashcards.json").read_text(encoding="utf-8"))
+        check("notes for Claude remembered", deck_json.get("instructions") == "focus on collisions, max 10 cards")
         check("deck + guide files", (out / "lec4 - flashcards.json").exists() and (out / "lec4 - flashcards.html").exists()
               and (out / "lec4 - study guide.md").exists())
         # cheat sheet asks for format first

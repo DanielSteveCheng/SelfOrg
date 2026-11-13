@@ -48,7 +48,7 @@ def schedule(review: dict | None, rating: str, today: date) -> dict:
         ease += 0.15
         reps += 1
     return {"due": (today + timedelta(days=interval)).isoformat(), "interval": interval,
-            "ease": round(ease, 2), "reps": reps, "lapses": lapses}
+            "ease": round(ease, 2), "reps": reps, "lapses": lapses, "last": today.isoformat()}
 
 
 def preview(review: dict | None, today: date) -> dict[str, str]:

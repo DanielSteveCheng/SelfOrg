@@ -30,6 +30,7 @@ STRIKE = Style(strike=True, dim=True)
 CODE = Style(color="#e5c07b", bgcolor="#2d333b")
 LINK = Style(color="#7aa2f7", underline=True)
 WIKILINK = Style(color="#73daca", underline=True)
+TAG = Style(color="#0b0e14", bgcolor="#73daca")
 BULLET = Style(color="#e0af68", bold=True)
 QUOTE = Style(color="#8b93a3", italic=True)
 RULE = Style(color="#3b4048")
@@ -43,6 +44,7 @@ _RULE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 _LIST_RE = re.compile(r"^(\s*)([-*+]|\d+[.)])(\s+)(\[([ xX])\]\s+)?")
 _INLINE_RE = re.compile(
     r"(?P<code>`[^`]+`)"
+    r"|(?P<tag>(?<![\w#&/=])#[A-Za-z][\w/-]*)"
     r"|(?P<wiki>\[\[[^\]]+\]\])"
     r"|(?P<link>\[[^\]\n]+\]\([^)\s]+\))"
     r"|(?P<bold>\*\*(?=\S).+?(?<=\S)\*\*|__(?=\S).+?(?<=\S)__)"
@@ -76,6 +78,8 @@ def _inline(b: _Builder, s: str, offset: int, base: Style | None) -> None:
         kind, token, start = m.lastgroup, m.group(), offset + m.start()
         if kind == "code":
             b.add(token[1:-1], _combine(base, CODE), start + 1)
+        elif kind == "tag":
+            b.add(token, _combine(base, TAG), start)
         elif kind == "wiki":
             inner = token[2:-2]
             target, _, alias = inner.partition("|")
@@ -230,8 +234,8 @@ def conceal(raw: str) -> tuple[Text, list[int]] | None:
     else:
         _inline(b, raw, 0, None)
 
-    if b.text.plain == raw:
-        return None  # nothing to hide: render normally (keeps syntax highlighting)
+    if b.text.plain == raw and not b.text.spans:
+        return None  # nothing to hide or style: render normally (keeps syntax highlighting)
     pad = len(raw) - len(b.text)
     if pad < 0:  # can't happen (we only ever remove characters), but stay safe
         return None

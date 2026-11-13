@@ -8,7 +8,7 @@ Everything you write is stored as plain Markdown files in a **vault** folder. Th
 folder can live in OneDrive (or any synced folder), so the same tasks and notes show
 up on every computer. You can also open the vault in Obsidian.
 
-> **Status:** early development. All five tabs (**Today**, **Notes**, **Study**, **Learn**, **Map**) work.
+> **Status:** early development. All seven tabs (**Today**, **Notes**, **Study**, **Learn**, **Map**, **Ask**, **Grades**) work.
 > See the [Roadmap](#roadmap) for what's next.
 
 ---
@@ -116,6 +116,8 @@ Clicking a button doesn't move the cursor out of the list or editor you were in.
 | `3` | **Study**: study guides, flashcards (with spaced-repetition review), cheat sheets |
 | `4` | **Learn**: learning paths for new skills + a tutor chat |
 | `5` | **Map**: the knowledge web connecting everything (2D here, 3D in your browser) |
+| `6` | **Ask**: ask questions about your notes; Claude answers with citations |
+| `7` | **Grades**: track scores by weighted category, see your grade and what you need |
 | `Ctrl+P` | Command palette (search every command, change theme) |
 | `Ctrl+Q` | Quit (saves any unsaved note first) |
 
@@ -199,7 +201,7 @@ such as `"35.78,-78.64"`.
 | Click `[ ]` | Mark done / not done |
 | Click a task | Select it |
 | Double-click a task | Edit it |
-| Toolbar | Add · Done · Edit · Priority · Up · Down · Delete. In a narrow window the buttons switch to short labels such as `+`, `✓` and `↑`. |
+| Toolbar | Add · Done · Edit · Priority · Up · Down · Delete · **Review** (weekly review, see below). In a narrow window the buttons switch to short labels such as `+`, `✓` and `↑`. |
 
 | Key | Action |
 |---|---|
@@ -226,6 +228,34 @@ Problem set 5 due:2026-11-20
 
 **Carry-over.** The first time you open a new day, unfinished tasks from your most
 recent earlier day are copied into it. The old day's file is left unchanged as history.
+
+**Due dates on the calendar.** Every unfinished task with a `due:` date also shows on the
+calendar on that day as a red **⚑ Due: …** item (all-day), even if the task sits on another
+day's list. Carried-over copies count once. It disappears when you tick the task done.
+Clicking it jumps to that day; edit the task itself in the task list.
+
+**Weekly review.** Click **Review** on the task list. Claude looks at your week:
+- tasks done, overdue and due soon
+- upcoming events and exams
+- flashcards reviewed
+- notes you edited
+- grades and Learn progress
+
+It then writes a short review: how the week went, what needs attention, what to focus on, and
+a day-by-day plan for the next 7 days. The note is saved in `Reviews/` (e.g. "2026-W46 review")
+and opens in Notes, with the raw numbers at the bottom. If Claude isn't available, you still
+get the numbers. A notification reminds you on Sunday evenings.
+
+**Notifications.** While SelfOrg is running, it shows Windows notifications for:
+- each timed event, **10 minutes before** (including Google / Outlook events)
+- the **tasks due today** (plus how many are overdue), once a day at **8:00**, or when you
+  open the app after that
+- your **weekly review**, on Sunday evening
+
+Each one is shown once, even if you restart the app. On Windows they appear under
+"Windows PowerShell", because that's what shows them, so no extra install is needed. Change
+the timing or turn them off in the [settings file](#settings-file) with `notifications`,
+`remind_minutes_before` and `task_reminder_time`. On a Mac they use Notification Center.
 
 #### Calendar (top right)
 
@@ -300,8 +330,37 @@ Weeks start on Sunday. To start on Monday, change `WEEK_START` at the top of
 `selforg/screens/calendar_panel.py`. The task-dot colors and the exact terminal
 shade of each event color are also set there (`OPEN_STYLE`, `DONE_STYLE`, `COLOR_STYLES`).
 
-> **Google Calendar / Outlook sync: planned, not built yet.** For now, events live only
-> in your vault. See [Roadmap](#roadmap).
+#### Google Calendar and Outlook
+
+Your Google and Outlook calendars can show up in SelfOrg alongside your own events, each
+in its own color. Click **Calendars** (⟳) on the calendar toolbar → **+ Add calendar**, paste
+the calendar's private link, give it a name and color, and click **Add and sync**.
+
+**Where to find the link:**
+- **Google Calendar** (calendar.google.com on a computer): ⚙ **Settings** → under
+  "Settings for my calendars" click the calendar → **Integrate calendar** → copy
+  **Secret address in iCal format**. Repeat for each calendar you want, e.g. School, Work.
+- **Outlook / Microsoft 365** (outlook.com or outlook.office.com): ⚙ **Settings** →
+  **Calendar** → **Shared calendars** → under "Publish a calendar" choose the calendar and
+  **Can view all details** → **Publish** → copy the **ICS** link.
+
+How it works:
+- **Read-only.** Events from these calendars can't be edited or deleted in SelfOrg. Clicking
+  one shows its details. Change it in Google / Outlook and SelfOrg picks it up on the next sync.
+- **Syncing.** On start-up (if it's been more than 15 minutes) and every 30 minutes after that.
+  **Sync now** in the Calendars window refreshes immediately. Events from about 3 months ago
+  to a year ahead are copied.
+- **Repeats and time zones are handled:** repeating events, skipped and moved occurrences,
+  all-day and multi-day events, events past midnight, and calendars in other time zones
+  (shown in your computer's local time).
+- **Shared across computers.** Your subscriptions are saved in the vault
+  (`_calendar/feeds.json`), and the downloaded copies in `_calendar/_imported/`.
+- **Remove** stops showing a calendar. Nothing is deleted in Google / Outlook.
+- **Keep the links private.** Anyone with a secret address can read that calendar. If one
+  leaks, use "Reset" next to it in Google (or unpublish it in Outlook), then add the new link.
+
+Events you create in SelfOrg don't appear in Google / Outlook yet (two-way sync is on the
+[Roadmap](#roadmap)).
 
 #### Stocks (bottom right)
 
@@ -336,8 +395,11 @@ You can edit it straight away, and it **autosaves** one second after you stop ty
 | Delete | `x` / `Delete` | Move it to the **Trash**. Nothing is permanently deleted. |
 | Trash | `t` | Open the Trash: restore deleted items, or send them to the Recycle Bin (see below) |
 | Search | `/` or `Ctrl+F` | Search all note names and contents. Click a result, or use ↓ then Enter. |
-| Guide | `g` | Claude makes a **study guide** from the selected note or folder (see [Study](#study)) |
-| Cards | `c` | Claude makes **flashcards** from the selected note or folder |
+| Tags | `#` | Browse your **#tags** and the notes that use them (see below) |
+| Export | | Save the open note as **Word**, **PDF** or a **web page** (see below) |
+| Syllabus | | **Import a syllabus**: Claude adds its dates, tasks and grading (see [Grades](#grades)) |
+| Guide | `g` | Claude makes a **study guide** from the selected note or folder (see [Study](#study)). A short form opens first, where you can add **Notes for Claude**. |
+| Cards | `c` | Claude makes **flashcards** from the selected note or folder (same form) |
 | Sheet | `s` | Claude makes a printable **cheat sheet**. You pick the size and sides first. |
 | Organize | | Claude tidies up the **open note** and shows a preview next to it first (see below) |
 | Edit/Preview | `Ctrl+R` | Switch between editing and the rendered Markdown view |
@@ -424,6 +486,24 @@ Nothing changes until you click Accept or Save as new. If you edit the note whil
 working, Accept asks before replacing it. The instructions Claude follows are in
 `selforg/prompts/organize_note.md`, which you can edit.
 
+**Tags.** Type `#something` anywhere in a note to tag it, e.g. `#exam`, `#confusing` or
+`#cs201/midterm` (letters, numbers, `-`, `_` and `/`). In the editor tags show as colored
+chips. Click **Tags** (or press `#` in the folder tree) to see every tag with how many notes
+use it. Pick one to list its notes, then double-click a note (or press Enter) to open it at
+the tagged line. Tags also appear on the [Map](#map-knowledge-web) as `#` hubs. Headings
+(`# Title`), links like `page#section`, and code are never mistaken for tags.
+
+**Exporting.** Open a note and click **Export**, then choose the format and folder (default:
+Downloads). The file opens when it's done, and existing files are never overwritten (a
+copy gets "(2)").
+- **Word (.docx)**: an editable document with real headings, bullet and numbered lists,
+  bold and italic, tables, quotes and ☐ / ☑ checkboxes.
+- **PDF**: a clean, print-ready page. It's made by Edge or Chrome in the background, so one
+  of them must be installed.
+- **Web page (.html)**: the same look; open it in any browser.
+
+`[[links]]` become their plain text in exports.
+
 **Linking notes.** Write `[[Note name]]` or `[[Folder/Note name|link text]]`. In preview,
 click the link to jump to that note. If the note doesn't exist yet, it is created.
 
@@ -442,6 +522,12 @@ Claude turns your notes into three kinds of study material. Select a **note** (o
 **folder**, which uses every note inside it) in the Notes tab and click **Guide**,
 **Cards** or **Sheet**. You can also use **+ New** on the Study tab, which lets you
 pick the source there.
+
+**Notes for Claude.** The form that opens before generating has a **Notes for Claude** box.
+Tell Claude anything specific, e.g. *"focus on chapter 3 formulas"*, *"skip the history part"*,
+*"max 20 cards"*, or *"only what's on the midterm review sheet"*. The notes are saved with the
+deck, cheat sheet or guide, so **Regenerate** reopens the form with them filled in, ready to
+tweak. Leave the box empty for the normal result.
 
 Generating runs in the background (usually 30–90 seconds), so you can keep working. The
 Study tab shows "⏳ Making …" while it runs, and you'll get a notification when it's done.
@@ -471,7 +557,7 @@ Classes/CS201/study/lec4 - cheat sheet.html   (open and print)
 | Open | `o` | Decks and cheat sheets open in your browser; guides open in Notes |
 | Edit | `e` | Edit a cheat sheet's or guide's text in the Notes tab |
 | Rebuild | `b` | Rebuild the HTML after you edit a cheat sheet's text (the font re-fits) |
-| Regenerate | `g` | Ask Claude to make it again from the same notes, e.g. after you add notes. **Review progress is kept** for cards that didn't change. |
+| Regenerate | `g` | Make it again from the same notes, e.g. after you add notes. The form reopens with the same settings and **Notes for Claude**, so you can change them first. **Review progress is kept** for cards that didn't change. |
 | Delete | `d` | Move it to the vault's `.trash` |
 
 Decks show **"3 due · 5 new / 24"**, or "all caught up".
@@ -593,11 +679,13 @@ A web of everything in your vault and how it connects:
 | `▲` yellow | Flashcard deck | Study (selected, so press Enter to review) |
 | `▣` purple | Cheat sheet | Study (press `o` to open or print) |
 | `★` red | Learn skill | Learn (with its tutor open) |
+| `#` teal | Tag | Notes → Tags window, showing that tag's notes |
 
 The connections come from:
 - `[[wikilinks]]` between notes
 - **made from**: a deck, sheet or guide → the note or folder it was generated from
 - **in folder**: a note → its folder
+- **tagged**: a note → each `#tag` it uses (hide tag hubs with **Tags** / `t`)
 - **topic**: a Learn skill ↔ notes that mention it (its name, or its first word if that's
   distinctive, e.g. any note mentioning "Python" connects to "Python Basics")
 
@@ -629,6 +717,70 @@ It adds three sample classes (CS201, MKT 301, BIO 110) with linked notes, flashc
 folder linking across classes. It never overwrites your files, and
 `selforg --remove-sample-data` deletes exactly what it added (tracked in
 `_sample_data.json`).
+
+### Ask (ask your notes)
+
+Ask questions in plain English, e.g. *"what did lecture 4 say about load factor?"* or
+*"compare skimming and penetration pricing"*. Claude answers **only from your own vault**
+and cites where each fact came from, like **[1]** or **[2]**.
+
+- **Sources** (right panel): every excerpt Claude was given. The ones it cited are listed
+  first and in yellow. **Double-click** a source (or press Enter) to open it: notes open in
+  Notes at that spot, slides and PDFs open in their usual app, Learn paths open in Learn.
+- **Scope** (top right): search **Everything**, or just one folder such as
+  "Only Sample Classes/CS201 Data Structures", so other classes don't get mixed in.
+- **Follow-ups** work: ask "why?" or "give me an example" and it remembers the conversation.
+  **New chat** (`Ctrl+N`) starts over.
+- **Save answer** (`Ctrl+S`) saves the last answer as a note in `Ask/`, with links to its sources.
+- If your notes don't cover something, it says *"I couldn't find that in your notes"*
+  instead of making things up.
+
+**What it searches:** notes, study guides, cheat sheets, Learn paths, and the slides, PDFs
+and docs you've added to Learn skills (by slide or page). It doesn't search tutor chats or
+saved answers. The search runs on your computer first and sends Claude only the ~12 most
+relevant excerpts, so answers are quick (about 10–30 seconds) and light on your usage
+limits. If an answer misses something, try the exact term from your notes or narrow the
+scope. The instructions Claude follows are in `selforg/prompts/ask_notes.md`.
+
+### Grades
+
+Track every class's grade the way the syllabus calculates it. Press `7` or click **Grades**.
+
+1. **+ Class** adds a class, or use **From syllabus** to set everything up automatically
+   (see below).
+2. **+ Category** adds a weighted part of the grade, e.g. *Homework 30%*, *Midterm 25%*,
+   *Final 35%*, with an optional **drop lowest N** (e.g. "drop lowest 1 quiz").
+3. Select a category and click **+ Score** to add a grade such as *18 out of 20*. Double-click
+   a row (or press `e`) to edit, and `d` to delete.
+
+The summary shows:
+- **Current grade:** your weighted average over what's been graded so far, with the letter.
+- **What you need:** pick a **Target grade**, and it says e.g. *"For an A (93%) you need
+  96.2% on the remaining 35% (Final)"*. If the target is already secured or out of reach,
+  it says that instead.
+- A warning if the category weights don't add up to 100%.
+
+Letters use the usual US scale (A 93, A- 90, B+ 87, B 83 …). Change `SCALE` in
+`selforg/core/grades.py` if your school's is different. Grades are saved in the vault
+(`_grades.json`), so they sync to your other computers.
+
+#### Import a syllabus
+
+Click **From syllabus** (Grades tab) or **Syllabus** (Notes tab) and pick the syllabus
+(PDF, Word or text). Claude reads it in about 30–60 seconds and shows a **checklist** of what
+it found. Untick anything you don't want, check the class name, then click **Import**:
+
+| Found in the syllabus | Becomes |
+|---|---|
+| Exams, quizzes, labs, presentations | **Calendar events** on their dates (with times), color-coded |
+| Class meetings (e.g. Tue/Thu 9:30–10:45) | A **weekly repeating event** for the term |
+| Assignments, projects, readings | **Tasks** with due dates. Each goes on your list 3 days before it's due (or today, if sooner), and the due date shows on the calendar. |
+| The grade breakdown | A **class in Grades** with those weighted categories (including "drop lowest") |
+| Instructor, office hours, textbook, policies | A **summary note** in `Classes/<class>/`, next to a copy of the syllabus |
+
+If the syllabus leaves out the year, Claude works out the right one. Anything without an
+exact date (e.g. "TBA") is listed as skipped, not guessed. Importing the same syllabus again
+won't create duplicates.
 
 ## Your vault (where data lives)
 
@@ -710,6 +862,9 @@ stock_refresh_seconds = 60  # 0 = only refresh on demand
 weather_location = ""  # e.g. "Raleigh, NC" or "35.78,-78.64"; empty = detect from your internet connection
 temperature_unit = "fahrenheit"  # "fahrenheit" or "celsius"
 weather_refresh_minutes = 30
+notifications = true  # true / false: Windows notifications for events, due tasks, weekly review
+remind_minutes_before = 10  # notify this many minutes before timed events
+task_reminder_time = "08:00"  # 24-hour time for the daily tasks-due summary
 ```
 
 | Setting | What it does |
@@ -721,6 +876,9 @@ weather_refresh_minutes = 30
 | `weather_location` | City (`"Raleigh, NC"`, `"Paris, France"`) or `"lat,lon"`. Empty = guess from your internet connection. |
 | `temperature_unit` | `"fahrenheit"` or `"celsius"` |
 | `weather_refresh_minutes` | How often the weather updates. `0` means only when you click it. |
+| `notifications` | `true` / `false`: desktop notifications for events, due tasks and the weekly review |
+| `remind_minutes_before` | How many minutes before a timed event to notify |
+| `task_reminder_time` | When to send the daily "tasks due today" notification (24-hour, e.g. `"08:00"`) |
 
 Whether the radar is shown is saved separately, in `~/.selforg/state.json`, so the app
 never rewrites the settings file you edit.
@@ -879,6 +1037,7 @@ time you generate:
 |---|---|
 | `selforg/prompts/study_guide.md` | Study guide structure and style |
 | `selforg/prompts/organize_note.md` | How **Organize** restructures a note |
+| `selforg/prompts/ask_notes.md` | How **Ask** answers and cites |
 | `selforg/prompts/learning_path.md` | How Learn paths are structured |
 | `selforg/prompts/tutor.md` | How the Learn tutor teaches |
 | `skills/flashcards/card-rules.md` | How cards are written (length, types, how many) |
@@ -945,14 +1104,16 @@ developing, run `pip install textual-dev` and then `textual run --dev selforg.ap
 5. ✅ **Knowledge web** (Map tab): a 2D web in the terminal plus a 3D web in the browser,
    connecting notes, study material and Learn skills. Click a node to jump to it.
 6. Extras: PDF import, Anki export, "plan my day"
-7. **Calendar sync with Google Calendar / Outlook** *(planned)*
-   - **Phase 1, read-only (no login needed):** both Google and Outlook can give you a
-     private "secret iCal address" (a `.ics` link) for each calendar. You'd paste those
-     links into the settings file, and SelfOrg would show those events alongside your
-     own, refreshing every few minutes.
-   - **Phase 2, two-way:** sign in with Google or Microsoft so events you create in
+7. **Calendar sync with Google Calendar / Outlook**
+   - ✅ **Read-only subscriptions** (see [Google Calendar and Outlook](#google-calendar-and-outlook))
+   - **Two-way** *(planned)*: sign in with Google or Microsoft so events you create in
      SelfOrg also appear on your phone. This needs a one-time app registration with
      Google Cloud and Azure.
+8. ✅ **Notes for Claude** when making study material
+9. ✅ **Ask your notes** (Ask tab)
+10. ✅ Syllabus import · task due dates on the calendar · notifications · weekly review ·
+    tags · note export (Word / PDF / web) · grade tracker
+11. **Phone access** *(planned)*: see the plan in CLAUDE.md
 
 ---
 
@@ -970,6 +1131,10 @@ developing, run `pip install textual-dev` and then `textual run --dev selforg.ap
 | Cheat sheet shows "Doesn't fit" | Edit its text to trim (Study → Edit), raise `sides`, or choose a bigger format, then Rebuild |
 | 3D view is blank | It needs internet the first time to load its 3D library. Also try another browser (it needs WebGL). |
 | Clicking in the 3D view does nothing in SelfOrg | SelfOrg must still be running. Reopen the 3D view from the Map tab (the link changes each run). |
+| A Google / Outlook calendar shows ⚠ in the Calendars window | The message says why. "Refused (HTTP 404)" usually means the secret link was reset, so copy it again. "Didn't return a calendar" means you copied the web page link instead of the iCal / ICS address. |
+| No notifications appear | Check `notifications = true` in the settings, and that Windows notifications aren't turned off for "Windows PowerShell" (Settings → System → Notifications). SelfOrg must be running. |
+| Export to PDF isn't offered | It needs Microsoft Edge or Google Chrome. Export a web page and print it to PDF from the browser instead. |
+| A syllabus import put something on the wrong date | Edit or delete that event or task as usual. Next time, untick it in the checklist before importing. |
 | Stocks show `offline` | No internet, or Yahoo Finance is blocked on your network. Press Refresh once you're back online. |
 | Weather shows the wrong city | Set `weather_location` in the settings file (see [Greeting, weather and radar](#greeting-weather-and-radar-top-left)) |
 | Radar doesn't appear | Press `w`, since it may be hidden. In a small window it hides itself, so enlarge the window to about 125×34. If it says "Radar unavailable", you're offline; it retries every 10 minutes. |

@@ -23,6 +23,26 @@ TRASH_INDEX = "_index.json"
 _TRASH_NAME_RE = re.compile(r"^(\d{8}-\d{6})-(?:(\d+)-)?(.+)$")
 
 
+_TAG_RE = re.compile(r"(?<![\w#&/=])#([A-Za-z][\w/-]*)")
+_CODE_SPAN_RE = re.compile(r"`[^`]*`")
+_FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
+
+
+def find_tags(text: str) -> list[tuple[str, int]]:
+    """[(tag, line number)] for #tags in a note (lower-cased, without '#').
+    Ignores headings' '#', code blocks/spans, links like page#section and HTML entities."""
+    out, in_code = [], False
+    for i, line in enumerate(text.splitlines()):
+        if _FENCE_LINE_RE.match(line):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        for m in _TAG_RE.finditer(_CODE_SPAN_RE.sub(" ", line)):
+            out.append((m.group(1).lower().rstrip("/-"), i))
+    return out
+
+
 class VaultError(Exception):
     pass
 
@@ -224,6 +244,21 @@ class Vault:
             if path.is_file() and path.suffix.lower() in TEXT_EXTS:
                 out.append(path)
         return sorted(out)
+
+    def tags(self) -> dict[str, list[tuple[Path, int]]]:
+        """Every #tag in the vault -> [(note, line)], most-used first."""
+        found: dict[str, list[tuple[Path, int]]] = {}
+        for path in self.notes():
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            seen = set()
+            for tag, line in find_tags(text):
+                if tag not in seen:  # one entry per note (its first mention)
+                    seen.add(tag)
+                    found.setdefault(tag, []).append((path, line))
+        return dict(sorted(found.items(), key=lambda kv: (-len(kv[1]), kv[0])))
 
     def search(self, query: str, limit: int = 200) -> list[SearchHit]:
         """Case-insensitive search over note names and contents."""

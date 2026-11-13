@@ -15,7 +15,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, ContentSwitcher, Input, Label, ListItem, ListView, Select, Static
 
 from selforg.core.events import EVENT_COLORS, REPEATS, CalendarStore, Event, EventError, make_event
-from selforg.core import state
+from selforg.core import calendar_sync, state
+from textual import work
 from selforg.core.tasks import TaskStore
 from selforg.screens.calendar_timegrid import (
     AllDayChip, DayHeader, DayHeaderClicked, EventBlock, EventClicked, SlotClicked, SlotFiller,
@@ -27,6 +28,9 @@ from selforg.screens.toolbar import Toolbar, ToolbarHost
 
 WEEK_START = pycal.SUNDAY  # change to pycal.MONDAY for Monday-first weeks
 VIEWS = ("day", "week", "month")
+TASK_FEED = "__task__"  # marks pseudo-events made from task due dates
+SYNC_EVERY = timedelta(minutes=30)  # background refresh of subscribed calendars
+SYNC_STALE = timedelta(minutes=15)  # on startup, re-download if older than this
 
 # Day-cell markers (Rich styles). Events and tasks use different markers on purpose.
 EVENT_STYLE = "bold magenta"  # used in the legend
@@ -319,6 +323,8 @@ class CalendarPanel(ToolbarHost, Vertical):
         mode = state.load_state().get("calendar_view", "month")
         self.mode = mode if mode in VIEWS else "month"
         self._refresh_lock = asyncio.Lock()  # day change + view change can arrive together
+        self.syncing: set[str] = set()  # subscribed calendars being downloaded right now
+        self.sync_errors: dict[str, str] = {}  # feed id -> last error
 
     def compose(self) -> ComposeResult:
         yield Static(id="cal-title")
@@ -333,6 +339,7 @@ class CalendarPanel(ToolbarHost, Vertical):
             ("Day", "set_view('day')", "Hour-by-hour view of one day (v cycles views)", "D"),
             ("Week", "set_view('week')", "Hour-by-hour view of the week (v cycles views)", "W"),
             ("Month", "set_view('month')", "Month grid (v cycles views)", "M"),
+            ("Calendars", "calendars", "Google & Outlook calendars: add, sync, remove", "⟳"),
             id="cal-toolbar",
         )
         with ContentSwitcher(initial="month-view" if self.mode == "month" else "time-view", id="views"):
@@ -354,6 +361,73 @@ class CalendarPanel(ToolbarHost, Vertical):
     async def on_mount(self) -> None:
         self._mark_view_buttons()
         await self.refresh_view()
+        self.start_sync()  # refresh subscribed calendars if they're stale
+        self.set_interval(SYNC_EVERY.total_seconds(), lambda: self.start_sync(force=True))
+
+    # ---- subscribed Google / Outlook calendars -----------------------------
+
+    def start_sync(self, force: bool = False, on_done=None) -> None:
+        """Download subscribed calendars in the background (stale ones only unless force)."""
+        root = self.store.dir.parent
+        now = datetime.now()
+        feeds = []
+        for feed in calendar_sync.load_feeds(root):
+            if not feed.enabled or feed.id in self.syncing:
+                continue
+            when, _ = calendar_sync.last_synced(root, feed.id)
+            if force or when is None or now - when > SYNC_STALE:
+                feeds.append(feed)
+        if not feeds:
+            if on_done:
+                on_done()
+            return
+        self.syncing |= {f.id for f in feeds}
+        self._sync(root, feeds, on_done)
+
+    @work(thread=True, group="calendar-sync")
+    def _sync(self, root, feeds, on_done) -> None:
+        results = {}
+        for feed in feeds:
+            try:
+                calendar_sync.sync_feed(root, feed, fetch=calendar_sync.fetch_ics)
+                results[feed.id] = None
+            except calendar_sync.SyncError as err:
+                results[feed.id] = str(err)
+            except Exception as err:  # never let a bad feed crash the app
+                results[feed.id] = f"{err.__class__.__name__}: {err}"
+        self.app.call_from_thread(self._synced, results, on_done)
+
+    async def _synced(self, results: dict, on_done) -> None:
+        for feed_id, error in results.items():
+            self.syncing.discard(feed_id)
+            if error:
+                self.sync_errors[feed_id] = error
+            else:
+                self.sync_errors.pop(feed_id, None)
+        failed = [e for e in results.values() if e]
+        if failed:
+            self.app.notify(f"Calendar sync: {failed[0]}", severity="warning", timeout=8)
+        await self.refresh_view()
+        if on_done:
+            try:
+                on_done()
+            except Exception:
+                pass  # the window that asked may have closed
+
+    def feed_name(self, feed_id: str) -> str:
+        for feed in calendar_sync.load_feeds(self.store.dir.parent):
+            if feed.id == feed_id:
+                return feed.name
+        return "a subscribed calendar"
+
+    def action_calendars(self) -> None:
+        from selforg.screens.calendar_feeds import FeedsDialog
+
+        async def done(changed: bool | None) -> None:
+            if changed:
+                await self.refresh_view()
+
+        self.app.push_screen(FeedsDialog(self), done)
 
     async def set_day(self, day: date) -> None:
         self.day = day
@@ -424,6 +498,12 @@ class CalendarPanel(ToolbarHost, Vertical):
         for y, m in {(d.year, d.month) for d in days}:
             for ev in self.store.month(y, m):
                 by_day.setdefault(ev.day, []).append(ev)
+        # Tasks with a due date show on that day as red all-day items (read-only here).
+        wanted = set(days)
+        for due, tasks in self.task_store.open_due().items():
+            if due in wanted:
+                for task in tasks:
+                    by_day.setdefault(due, []).insert(0, Event(due, f"⚑ Due: {task.text}", color="red", feed=TASK_FEED))
         return by_day
 
     async def refresh_time_view(self) -> None:
@@ -579,6 +659,15 @@ class CalendarPanel(ToolbarHost, Vertical):
         self._new(Event(self.day, ""))
 
     def _edit(self, old: Event) -> None:
+        if old.feed == TASK_FEED:  # a task's due date: go to the task instead
+            self.post_message(DayChanged(old.day))
+            self.app.notify(f"{old.title.removeprefix('⚑ ')}. It's a task: edit it in the task list "
+                            "(press e on it, or change its due:)", timeout=5)
+            return
+        if old.feed:  # from Google / Outlook: show details instead of editing
+            from selforg.screens.calendar_feeds import EventInfoDialog
+            self.app.push_screen(EventInfoDialog(old, self.feed_name(old.feed)))
+            return
         async def done(result) -> None:
             if result == "delete":
                 self._delete(old)
@@ -596,6 +685,13 @@ class CalendarPanel(ToolbarHost, Vertical):
             self._edit(old)
 
     def _delete(self, event: Event) -> None:
+        if event.feed == TASK_FEED:
+            self.app.notify("That's a task's due date. Mark the task done or change its due date in the task list.")
+            return
+        if event.feed:
+            self.app.notify(f"That event is from {self.feed_name(event.feed)}. Delete it in Google / Outlook.",
+                            severity="warning")
+            return
         if event.repeat:
             async def done_repeat(choice: str | None) -> None:
                 if choice == "one":

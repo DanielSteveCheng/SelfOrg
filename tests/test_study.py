@@ -147,3 +147,22 @@ def test_skills_present_and_installable(tmp_path):
     installed = skills.install(tmp_path)
     assert (tmp_path / "flashcards" / "template.html").exists() and len(installed) == 2
     assert json.loads(skills.read("flashcards", "deck.schema.json"))["required"] == ["title", "cards"]
+
+
+def test_notes_for_claude_are_used_and_remembered(vault):
+    note = vault.root / "CS201" / "lec4.md"
+    calls = []
+    instr = "focus on   collisions\nskip history"
+    study.make_guide(vault, note, "haiku", ask=fake_ask("# G", calls=calls), instructions=instr)
+    assert "Extra instructions from the student" in calls[-1]["system"]
+    assert "focus on collisions skip history" in calls[-1]["system"]  # tidied to one line
+    sheet = "---\ntitle: T\nformat: letter\nsides: 2\n---\n# A\n**x** – y"
+    md, _ = study.make_cheatsheet(vault, note, "haiku", ask=fake_ask(sheet), instructions="only formulas")
+    assert "instructions: only formulas" in md.read_text(encoding="utf-8")
+    deck = {"title": "D", "cards": [{"front": "a?", "back": "a"}]}
+    study.make_flashcards(vault, note, "haiku", ask=fake_ask(structured=deck), instructions="max 5 cards")
+    by_kind = {i.kind: i.extra.get("instructions") for i in study.list_items(vault, TODAY)}
+    assert by_kind == {"cards": "max 5 cards", "sheet": "only formulas", "guide": "focus on collisions skip history"}
+    # no instructions: prompt unchanged, nothing stored
+    study.make_flashcards(vault, note, "haiku", ask=fake_ask(structured=deck, calls=calls))
+    assert "Extra instructions" not in calls[-1]["system"]

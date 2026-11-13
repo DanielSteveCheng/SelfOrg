@@ -18,10 +18,11 @@ from selforg.screens.dialogs import PromptDialog
 from selforg.screens.map_canvas import COLORS, GLYPHS, MapCanvas, NodeOpened, NodeSelected
 from selforg.screens.toolbar import Toolbar, ToolbarHost
 
-KIND_NAMES = {"note": "Note", "folder": "Folder", "guide": "Study guide", "cards": "Flashcards",
+KIND_NAMES = {"tag": "Tag", "note": "Note", "folder": "Folder", "guide": "Study guide", "cards": "Flashcards",
               "sheet": "Cheat sheet", "learn": "Learn skill"}
-EDGE_NAMES = {"link": "links", "folder": "in folder", "source": "made from", "topic": "topic"}
-OPENS_IN = {"note": "Notes", "guide": "Notes", "folder": "Notes", "cards": "Study", "sheet": "Study", "learn": "Learn"}
+EDGE_NAMES = {"link": "links", "folder": "in folder", "source": "made from", "topic": "topic", "tag": "tagged"}
+OPENS_IN = {"note": "Notes", "guide": "Notes", "folder": "Notes", "cards": "Study", "sheet": "Study",
+            "learn": "Learn", "tag": "Notes (Tags)"}
 
 
 class NeighborItem(ListItem):
@@ -45,6 +46,7 @@ class MapView(ToolbarHost, Horizontal):
         Binding("shift+up", "pan(0,0.1)", "Pan", show=False),
         Binding("shift+down", "pan(0,-0.1)", "Pan", show=False),
         Binding("f", "toggle_folders", "Folders"),
+        Binding("t", "toggle_tags", "Tags"),
         Binding("slash", "find", "Find"),
         Binding("g", "open_3d", "3D view"),
         Binding("r", "rebuild", "Refresh"),
@@ -68,6 +70,7 @@ class MapView(ToolbarHost, Horizontal):
         self.full: Graph = Graph()
         self.graph: Graph = Graph()
         self.show_folders = True
+        self.show_tags = True
         self.server: GraphServer | None = None
 
     def compose(self) -> ComposeResult:
@@ -78,6 +81,7 @@ class MapView(ToolbarHost, Horizontal):
                 ("3D view", "open_3d", "Open the interactive 3D web in your browser (g)"),
                 ("Find", "find", "Find an item by name (/)"),
                 ("Folders", "toggle_folders", "Show / hide folder hubs (f)"),
+                ("Tags", "toggle_tags", "Show / hide #tag hubs (t)"),
                 None,
                 ("−", "zoom(0.8)", "Zoom out (-, or scroll)"),
                 ("+", "zoom(1.25)", "Zoom in (+, or scroll)"),
@@ -114,7 +118,8 @@ class MapView(ToolbarHost, Horizontal):
         self._apply()
 
     def _apply(self) -> None:
-        g = self.full if self.show_folders else self.full.without_folders()
+        hidden = ({"folder"} if not self.show_folders else set()) | ({"tag"} if not self.show_tags else set())
+        g = self.full.without_kinds(hidden) if hidden else self.full
         graph_mod.layout(g)
         self.graph = g
         canvas = self.query_one(MapCanvas)
@@ -232,6 +237,11 @@ class MapView(ToolbarHost, Horizontal):
     def action_rebuild(self) -> None:
         self.rebuild()
         self.app.notify("Knowledge web refreshed", timeout=2)
+
+    def action_toggle_tags(self) -> None:
+        self.show_tags = not self.show_tags
+        self._apply()
+        self.app.notify("Showing #tags" if self.show_tags else "Hiding #tags", timeout=2)
 
     def action_toggle_folders(self) -> None:
         self.show_folders = not self.show_folders

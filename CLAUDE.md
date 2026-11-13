@@ -49,9 +49,12 @@ tools. README.md is the user-facing manual.
   README "Weather animations" is the user-facing guide; keep it in sync.
 - Per-machine UI state, such as whether the radar is shown, lives in `~/.selforg/state.json` (`core/state.py`).
   Never rewrite config.toml from the UI.
-- **Pending: Google/Outlook calendar sync.** Phase 1 is a read-only import of private iCal (.ics) URLs from config
-  into `_calendar/_imported/`. Phase 2 is two-way OAuth (Google Calendar API / Microsoft Graph) and needs a `uid` on `Event`.
-  The design notes are in the docstring of `core/events.py`.
+- Google/Outlook calendar sync (read-only) is done: `core/calendar_sync.py` (icalendar + recurring-ical-events +
+  tzdata) expands the subscribed .ics feeds listed in `_calendar/feeds.json` into `_calendar/_imported/<id>.md`.
+  `CalendarStore.month` merges them, and `Event.feed` marks them read-only (CalendarPanel shows `EventInfoDialog`).
+  Sync runs as a worker in `CalendarPanel.start_sync` on start (if stale) and every 30 min. The UI is
+  `screens/calendar_feeds.py`. Tests pin `calendar_sync.LOCAL_TZ` and pass a fake `fetch`.
+  **Pending:** two-way sync (OAuth: Google Calendar API / Microsoft Graph; needs a `uid` on `Event`).
 
 ## Study tab and skills
 - `skills/flashcards` and `skills/cheatsheet` are real Claude Code skills (SKILL.md + rules + fixed HTML template +
@@ -77,11 +80,42 @@ tools. README.md is the user-facing manual.
 ## Roadmap
 Steps 1–5 are done (Today, Notes, Study, Learn, Map).
 
-**NEXT SESSION, do this first (user request, 2026-11-10):** when creating study material (GenerateDialog on the
-Study tab, and the Notes tab's Guide / Cards / Sheet buttons), add a "Notes for Claude" text box for extra
-instructions (e.g. "focus on chapter 3 formulas"). Pass it through `study.make_guide` / `make_flashcards` /
-`make_cheatsheet` (append it to the system prompt as "Extra instructions from the student"), remember it for
-Regenerate (store it in the deck JSON / cheat sheet front matter / guide header), and document it in the README.
+Notes for Claude (done 2026-11-13): `study.make_*(instructions=…)` append "Extra instructions from the student"
+to the system prompt (`with_instructions`); they're stored as deck JSON `instructions`, cheat sheet front matter
+`instructions:` and a guide header `<!-- instructions: … -->`, read back into `StudyItem.extra["instructions"]`.
+Every generate path goes through `GenerateDialog`; Regenerate reopens it prefilled.
+
+Batch done 2026-11-13:
+- Task due dates on the calendar: `TaskStore.open_due()` (deduped across carried copies, cached by mtimes);
+  `CalendarPanel._events_by_day` injects red all-day pseudo-events with `feed=TASK_FEED` (read-only).
+- Notifications: `core/notify.py` (Windows toast via PowerShell WinRT, macOS osascript, Linux notify-send; never
+  raises) and `core/reminders.py` (pure: event lead time, daily tasks summary, Sunday weekly-review nudge; sent keys
+  in state.json). The app checks every 30 s (`SelfOrgApp.check_reminders`). `tests/conftest.py` stubs
+  `notify.send` and `state.STATE_PATH` for every test.
+- Weekly review: `core/weekly.py` (`gather` facts → Claude with `prompts/weekly_review.md` → `Reviews/<year>-W<nn> review.md`);
+  the button is on TaskPanel. SRS reviews now store `"last"` (review date).
+- Tags: `vault.find_tags` / `Vault.tags()`; live-preview chips; `screens/tags.py` (TagsDialog); Map `tag` nodes
+  and edges with a toggle (2D `t`, 3D button).
+- Export: `core/export.py` (markdown-it → HTML; HTML → PDF via headless Edge/Chrome; markdown-it tokens →
+  python-docx). The UI is `screens/export_dialog.py`.
+- Grades: `core/grades.py` (`_grades.json`; weighted categories, drop lowest, current %, needed on the rest) and
+  `screens/grades.py` (tab 7, `FormDialog`).
+- Syllabus import: `core/syllabus.py` (Claude + JSON schema → Plan of checkable Items → `apply` creates events,
+  weekly meetings, tasks 3 days before due, grade categories and a summary note; skips duplicates) and
+  `screens/syllabus.py` (FilePickerDialog → SyllabusReviewDialog with a SelectionList).
+
+**Planned: phone access** (user asked for a plan, 2026-11-13; not built). Recommended design: a "Phone mode" in the app
+(like the 3D view's local server) serving a mobile web app on the home network. Pair by scanning a QR code with a
+one-time code, which sets a long-lived token cookie. Phase 1: Today (tasks: tick and add), an agenda (own + Google/Outlook
+events and due dates), and flashcard review (writes SRS to the deck JSON). Phase 2: quick capture (note or photo into an
+Inbox), Ask, and grades view. Phase 3: an installable PWA with an offline agenda cache, and a Tailscale guide for access
+away from home. It only works while the PC is on with SelfOrg running. The vault is plain files, so Obsidian mobile
+plus OneDrive is a zero-code read-only fallback.
+
+Ask tab (done 2026-11-13): `core/ask.py` chunks notes, guides, sheets, Learn paths and Learn material text
+(by heading / slide / page), ranks them with offline BM25, and sends the top chunks (≤ `CONTEXT_CHARS`) to
+`claude -p` with `prompts/ask_notes.md`; answers cite [n]. It skips `Learn/*/chat.md` and saved answers in `Ask/`.
+The UI is `screens/ask.py` (tab key 6). `app.navigate_to(..., line=)` opens notes at the cited spot.
 
 Knowledge web (done 2026-11-10): `core/graph.py` builds the graph (pure data and a force layout), `screens/map.py` and
 `map_canvas.py` draw the 2D Map tab (braille-dot lines, click = select, double-click/Enter = open), and

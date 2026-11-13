@@ -75,6 +75,7 @@ class Event:
     until: date | None = None  # last day a repeat can occur (inclusive)
     skips: tuple[date, ...] = ()  # single occurrences deleted from a series
     color: str = DEFAULT_COLOR  # one of EVENT_COLORS
+    feed: str = ""  # id of the subscribed Google / Outlook calendar it came from ("" = your own, editable)
     # For an occurrence of a repeating event: the series' first day. Not part of equality.
     origin: date | None = field(default=None, compare=False)
 
@@ -123,6 +124,8 @@ class Event:
                 options.append(f"until:{self.until.isoformat()}")
             if self.skips:
                 options.append("skip:" + ",".join(d.isoformat() for d in sorted(self.skips)))
+        if self.feed:
+            options.append(f"feed:{self.feed}")
         if self.color != DEFAULT_COLOR:
             options.append(f"color:{self.color}")
         if options:
@@ -183,6 +186,8 @@ def _parse_rule(text: str) -> dict:
                 rule["repeat"] = value
             elif key == "until":
                 rule["until"] = date.fromisoformat(value)
+            elif key == "feed" and value:
+                rule["feed"] = value
             elif key == "color" and value in EVENT_COLORS:
                 rule["color"] = value
             elif key == "skip":
@@ -229,6 +234,8 @@ class CalendarStore:
     def __init__(self, vault: Path):
         self.dir = vault / "_calendar"
         self.recurring_path = self.dir / "recurring.md"
+        self.imported_dir = self.dir / "_imported"  # read-only copies of subscribed calendars
+        self._imported_cache: dict[Path, tuple[float, list[Event]]] = {}
 
     def _path(self, year: int, month: int) -> Path:
         return self.dir / f"{year:04d}-{month:02d}.md"
@@ -241,12 +248,30 @@ class CalendarStore:
     def month(self, year: int, month: int) -> list[Event]:
         """All events in a month: one-offs plus occurrences of repeating events."""
         events = _read(self._path(year, month))
+        events += [e for e in self.imported() if e.day.year == year and e.day.month == month]
         series = self.recurring()
         if series:
             for n in range(1, pycal.monthrange(year, month)[1] + 1):
                 d = date(year, month, n)
                 events += [replace(s, day=d, origin=s.day) for s in series if s.occurs_on(d)]
         return sorted(events, key=lambda e: e.sort_key)
+
+    def imported(self) -> list[Event]:
+        """Events from subscribed Google / Outlook calendars (see core/calendar_sync.py)."""
+        if not self.imported_dir.is_dir():
+            return []
+        out: list[Event] = []
+        for path in sorted(self.imported_dir.glob("*.md")):
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            cached = self._imported_cache.get(path)
+            if cached is None or cached[0] != mtime:
+                cached = (mtime, _read(path))
+                self._imported_cache[path] = cached
+            out += cached[1]
+        return out
 
     def on(self, day: date) -> list[Event]:
         return [e for e in self.month(day.year, day.month) if e.day == day]

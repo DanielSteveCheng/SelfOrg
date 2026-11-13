@@ -109,6 +109,29 @@ class TaskStore:
         done = sum(t.done for t in tasks)
         return (len(tasks) - done, done)
 
+    def open_due(self) -> dict[date, list[Task]]:
+        """Unfinished tasks that have a due date, grouped by due date, across every day's list.
+        A task carried over to several days counts once (its newest copy wins)."""
+        if not self.dir.is_dir():
+            return {}
+        files = sorted(p for p in self.dir.iterdir() if _FILE_RE.match(p.name))
+        signature = tuple((p.name, p.stat().st_mtime) for p in files)
+        cached = getattr(self, "_due_cache", None)
+        if cached and cached[0] == signature:
+            return cached[1]
+        latest: dict[tuple[str, date], Task] = {}
+        for path in files:  # oldest first, so later copies override
+            for line in path.read_text(encoding="utf-8").splitlines():
+                task = parse_line(line)
+                if task and task.due:
+                    latest[(task.text.lower(), task.due)] = task
+        out: dict[date, list[Task]] = {}
+        for task in latest.values():
+            if not task.done:
+                out.setdefault(task.due, []).append(task)
+        self._due_cache = (signature, out)
+        return out
+
     def save(self, day: date, tasks: list[Task]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         content = f"# {day.isoformat()}\n\n" + "".join(t.to_line() + "\n" for t in tasks)

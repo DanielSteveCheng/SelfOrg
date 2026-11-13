@@ -26,7 +26,7 @@ from selforg.core import learn, study
 from selforg.core.vault import Vault, is_hidden
 
 _LINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]+)?\]\]")
-KINDS = ("note", "folder", "guide", "cards", "sheet", "learn")
+KINDS = ("note", "folder", "guide", "cards", "sheet", "learn", "tag")
 
 
 @dataclass
@@ -73,7 +73,10 @@ class Graph:
         return out
 
     def without_folders(self) -> "Graph":
-        g = Graph({k: n for k, n in self.nodes.items() if n.kind != "folder"})
+        return self.without_kinds({"folder"})
+
+    def without_kinds(self, kinds: set[str]) -> "Graph":
+        g = Graph({k: n for k, n in self.nodes.items() if n.kind not in kinds})
         g.edges = [e for e in self.edges if e.a in g.nodes and e.b in g.nodes]
         return g
 
@@ -145,6 +148,19 @@ def build_graph(vault: Vault) -> Graph:
         for tid, words in topics:
             if any(re.search(r"\b" + re.escape(w) + r"\b", lower) for w in words):
                 g.add_edge(nid, tid, "topic")
+
+    # #tags: one node per tag, linked to every note that uses it
+    from selforg.core.vault import find_tags
+    for p in notes:
+        nid = "note:" + vault.rel(p)
+        try:
+            tags = {t for t, _ in find_tags(p.read_text(encoding="utf-8", errors="replace"))}
+        except OSError:
+            continue
+        for tag in tags:
+            tid = "tag:" + tag
+            g.add_node(Node(tid, "tag", "#" + tag, root, "tags"))
+            g.add_edge(nid, tid, "tag")
 
     # study material -> source
     for item in study.list_items(vault):
