@@ -1,0 +1,121 @@
+// Shapes returned by the Python API (selforg/api). Dates are "YYYY-MM-DD", times "HH:MM".
+
+export type Priority = "high" | "normal" | "low";
+
+export interface Task {
+  text: string;
+  done: boolean;
+  priority: Priority;
+  due: string | null;
+  source: string; // Canvas item key, e.g. "assignment-7"
+  body: string; // text plus tokens, for editing ("Essay !high due:2026-11-20")
+}
+
+export interface TaskList {
+  day: string;
+  version: string; // file version for conflict checks (opaque)
+  tasks: Task[];
+}
+
+export type EventKind = "own" | "feed" | "task" | "canvas";
+
+export interface CalEvent {
+  day: string;
+  title: string;
+  start: string | null;
+  end: string | null;
+  location: string;
+  repeat: string;
+  until: string | null;
+  skips: string[];
+  color: string;
+  feed: string;
+  origin: string | null; // first day of the series, for an occurrence of a repeating event
+  time_label: string;
+  repeat_label: string;
+  kind: EventKind;
+  editable: boolean;
+  // Canvas pseudo-events
+  canvas_key?: string;
+  url?: string;
+  status?: string;
+  done?: boolean;
+  task?: string;
+}
+
+export interface Feed {
+  id: string;
+  name: string;
+  url: string;
+  color: string;
+  enabled: boolean;
+  synced: string | null;
+  events: number;
+}
+
+export interface CanvasItem {
+  key: string;
+  kind: string;
+  title: string;
+  course: string;
+  due: string;
+  url: string;
+  done: boolean;
+  status: string;
+  points: number | null;
+  due_label: string;
+  is_task: boolean;
+  task_text: string;
+}
+
+export interface Quote {
+  symbol: string;
+  price: number | null;
+  prev_close: number | null;
+  name: string;
+  currency: string;
+  closes: number[];
+  error: string | null;
+  change: number | null;
+  change_pct: number | null;
+}
+
+export interface Weather {
+  place: string;
+  temp: number | null;
+  feels_like: number | null;
+  code: number | null;
+  is_day: boolean;
+  high: number | null;
+  low: number | null;
+  rain_chance: number | null;
+  unit: string;
+  lat: number | null;
+  lon: number | null;
+  error: string | null;
+  symbol: string;
+  description: string;
+}
+
+export interface Job<T = unknown> {
+  id: string;
+  kind: string;
+  label: string;
+  status: "running" | "done" | "error";
+  result: T | null;
+  error: string | null;
+}
+
+export interface Config {
+  vault: string;
+  name: string;
+  claude_model: string;
+  stock_refresh_seconds: number;
+  weather_location: string;
+  temperature_unit: string;
+  weather_refresh_minutes: number;
+  notifications: boolean;
+  config_path: string;
+}
+
+export type CalendarMode = "day" | "week" | "month";

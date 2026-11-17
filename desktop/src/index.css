@@ -1,0 +1,188 @@
+@import "tailwindcss";
+
+/* Theme variables. theme.ts overrides fonts / size / radius / accent from the user's settings. */
+:root {
+  --so-font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --so-font-mono: "Cascadia Code", Consolas, ui-monospace, monospace;
+  --so-font-size: 14px;
+  --so-radius: 8px;
+
+  --so-bg: #16171d;
+  --so-panel: #1d1f27;
+  --so-raised: #262935;
+  --so-border: #30344a;
+  --so-text: #e4e6ee;
+  --so-muted: #8d93a8;
+  --so-accent: #8b7cf6;
+  --so-on-accent: #ffffff;
+  --so-danger: #ef5f6b;
+  --so-ok: #4fc38a;
+  --so-warn: #f0b44b;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --so-bg: #f3f4f8;
+  --so-panel: #ffffff;
+  --so-raised: #eceef4;
+  --so-border: #d9dce6;
+  --so-text: #1d2030;
+  --so-muted: #646a80;
+  --so-accent: #6a55e8;
+  --so-danger: #d43d4b;
+  --so-ok: #23935c;
+  --so-warn: #b67a0e;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--so-bg);
+  --color-panel: var(--so-panel);
+  --color-raised: var(--so-raised);
+  --color-line: var(--so-border);
+  --color-fg: var(--so-text);
+  --color-muted: var(--so-muted);
+  --color-accent: var(--so-accent);
+  --color-on-accent: var(--so-on-accent);
+  --color-danger: var(--so-danger);
+  --color-ok: var(--so-ok);
+  --color-warn: var(--so-warn);
+  --font-sans: var(--so-font-ui);
+  --font-mono: var(--so-font-mono);
+  --radius-panel: var(--so-radius);
+}
+
+html {
+  font-size: var(--so-font-size);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--so-bg);
+  color: var(--so-text);
+  font-family: var(--so-font-ui);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+:focus-visible {
+  outline: 2px solid var(--so-accent);
+  outline-offset: 1px;
+}
+
+/* FullCalendar is themed through its own variables. */
+.fc {
+  --fc-border-color: var(--so-border);
+  --fc-page-bg-color: var(--so-panel);
+  --fc-neutral-bg-color: var(--so-raised);
+  --fc-today-bg-color: color-mix(in srgb, var(--so-accent) 10%, transparent);
+  --fc-now-indicator-color: var(--so-danger);
+  --fc-highlight-color: color-mix(in srgb, var(--so-accent) 25%, transparent);
+  --fc-event-text-color: var(--so-text);
+  --fc-small-font-size: 0.8rem;
+  font-size: 0.9rem;
+}
+.fc .fc-col-header-cell-cushion,
+.fc .fc-daygrid-day-number,
+.fc .fc-timegrid-slot-label-cushion {
+  color: var(--so-muted);
+  text-decoration: none;
+}
+.fc .so-selected-day {
+  box-shadow: inset 0 0 0 2px var(--so-accent);
+}
+.fc .fc-event {
+  cursor: pointer;
+}
+.fc .so-readonly {
+  border-style: dashed;
+}
+.fc .fc-popover {
+  background: var(--so-panel);
+}
+
+/* ---- Note editor (CodeMirror) + live preview ------------------------------------------ */
+.so-editor .cm-editor {
+  height: 100%;
+  background: transparent;
+  color: var(--so-text);
+  font-family: var(--so-font-ui);
+  font-size: 1.05rem;
+}
+.so-editor .cm-editor.cm-focused {
+  outline: none;
+}
+.so-editor .cm-scroller {
+  line-height: 1.65;
+  font-family: inherit;
+}
+/* Page margins, like the rendered preview. */
+.so-editor .cm-content {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1.5rem 2rem 40vh;
+  caret-color: var(--so-accent);
+}
+.so-editor .cm-cursor {
+  border-left: 2px solid var(--so-accent);
+}
+.so-editor .cm-selectionBackground,
+.so-editor .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--so-accent) 30%, transparent) !important;
+}
+.so-editor .cm-placeholder {
+  color: var(--so-muted);
+}
+.cm-lp-h1 { font-size: 1.7em; font-weight: 700; color: var(--so-accent); }
+.cm-lp-h2 { font-size: 1.4em; font-weight: 700; color: var(--so-accent); }
+.cm-lp-h3 { font-size: 1.2em; font-weight: 700; }
+.cm-lp-h4, .cm-lp-h5, .cm-lp-h6 { font-weight: 700; }
+.cm-lp-title {
+  text-align: center;
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+  text-decoration-color: color-mix(in srgb, var(--so-accent) 50%, transparent);
+}
+.cm-lp-strong { font-weight: 700; }
+.cm-lp-em { font-style: italic; }
+.cm-lp-strike, .cm-lp-done { text-decoration: line-through; color: var(--so-muted); }
+.cm-lp-code {
+  font-family: var(--so-font-mono);
+  font-size: 0.9em;
+  background: var(--so-raised);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.cm-lp-codeblock {
+  font-family: var(--so-font-mono);
+  font-size: 0.9em;
+  background: var(--so-raised);
+}
+.cm-lp-link, .cm-lp-wiki {
+  color: var(--so-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.cm-lp-tag {
+  color: var(--so-accent);
+  background: color-mix(in srgb, var(--so-accent) 14%, transparent);
+  border-radius: 999px;
+  padding: 0.05em 0.45em;
+  font-size: 0.9em;
+}
+.cm-lp-bullet { color: var(--so-accent); display: inline-block; width: 1.1em; }
+.cm-lp-check { margin: 0 0.45em 0 0.1em; vertical-align: middle; accent-color: var(--so-ok); cursor: pointer; }
+.cm-lp-quote { border-left: 3px solid color-mix(in srgb, var(--so-accent) 60%, transparent); padding-left: 0.8em !important; color: var(--so-muted); }
+.cm-lp-quotemark { display: none; }
+.cm-lp-hr { display: inline-block; width: 100%; height: 0; border-top: 1px solid var(--so-border); vertical-align: middle; }
+.cm-lp-table-wrap { padding: 0.4em 0; }
+.cm-lp-table { border-collapse: collapse; font-size: 0.95em; }
+.cm-lp-table th, .cm-lp-table td { border: 1px solid var(--so-border); padding: 0.25em 0.7em; }
+.cm-lp-table th { background: var(--so-raised); font-weight: 700; }

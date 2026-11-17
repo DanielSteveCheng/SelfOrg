@@ -1,0 +1,58 @@
+// Starts the real app (Electron + built renderer + Python API) on a temporary vault.
+// The API runs with --fake-network (no weather / stock / radar requests, and an instant fake
+// Claude) and SELFORG_HOME (never touches ~/.selforg).
+import { _electron as electron, type ElectronApplication, expect, type Page } from "@playwright/test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export interface App {
+  app: ElectronApplication;
+  page: Page;
+  tmp: string;
+  vault: string;
+  file(rel: string): string;
+  write(rel: string, text: string): void;
+  close(): Promise<void>;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const now = new Date();
+export const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+export async function launch(files: Record<string, string> = {}): Promise<App> {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "selforg-ui-"));
+  const vault = path.join(tmp, "vault");
+  fs.mkdirSync(vault);
+  const write = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(vault, rel)), { recursive: true });
+    fs.writeFileSync(path.join(vault, rel), text);
+  };
+  for (const [rel, text] of Object.entries(files)) write(rel, text);
+  // Editors' terminals (VS Code tools) may set this, which turns Electron into plain Node.
+  const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+  const app = await electron.launch({
+    args: [path.join(__dirname, "..")],
+    env: {
+      ...(env as Record<string, string>),
+      SELFORG_VAULT: vault,
+      SELFORG_HOME: path.join(tmp, "home"),
+      SELFORG_API_ARGS: "--fake-network --no-background",
+    },
+  });
+  const page = await app.firstWindow();
+  await expect(page.getByRole("listbox", { name: "Tasks" })).toBeVisible({ timeout: 30_000 });
+  return {
+    app,
+    page,
+    tmp,
+    vault,
+    write,
+    file: (rel) => fs.readFileSync(path.join(vault, rel), "utf-8"),
+    async close() {
+      if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
+      await app.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    },
+  };
+}
