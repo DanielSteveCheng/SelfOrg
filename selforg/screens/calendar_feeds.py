@@ -103,7 +103,7 @@ class FeedsDialog(ToolbarHost, ModalScreen):
     FeedsDialog #feeds-help { color: $text-muted; height: auto; margin-top: 1; }
     """
     BINDINGS = [Binding("escape", "close", "Close"), Binding("s", "sync", "Sync now"),
-                Binding("n", "add", "Add"), Binding("d,delete", "remove", "Remove")]
+                Binding("n", "add", "Add"), Binding("i", "import_file", "Import .ics"), Binding("d,delete", "remove", "Remove")]
 
     def __init__(self, panel):
         super().__init__()
@@ -117,6 +117,7 @@ class FeedsDialog(ToolbarHost, ModalScreen):
             yield Static("Google & Outlook calendars", id="feeds-title")
             yield Toolbar(
                 ("+ Add calendar", "add", "Subscribe to a Google or Outlook calendar (n)"),
+                ("Import .ics file", "import_file", "Add a calendar file, e.g. your class schedule from the student system (i)"),
                 ("Sync now", "sync", "Download the latest events from every calendar (s)"),
                 ("Remove", "remove", "Stop showing the selected calendar (d)"),
                 None,
@@ -172,6 +173,33 @@ class FeedsDialog(ToolbarHost, ModalScreen):
             self.app.notify(f"Added {feed.name}. Syncing…", timeout=4)
 
         self.app.push_screen(AddFeedDialog(), done)
+
+    def action_import_file(self) -> None:
+        """An .ics file (e.g. a class schedule download): kept in the vault, shown read-only.
+        Importing a file under an existing imported calendar's name replaces it."""
+        from selforg.core.materials import parse_paths
+        from selforg.screens.learn import FilePickerDialog
+
+        def check(text: str):
+            paths = parse_paths(text)
+            bad = [p.name for p in paths if p.suffix.lower() != ".ics" or not p.is_file()]
+            return paths[:1], (f"Not an .ics file: {', '.join(bad)}" if bad else None)
+
+        def done(paths) -> None:
+            if not paths:
+                return
+            path = paths[0]
+            try:
+                feed, n = calendar_sync.import_file(self.vault_root, path.stem, path.read_bytes())
+            except (calendar_sync.SyncError, OSError) as err:
+                self.app.notify(str(err), severity="error", timeout=8)
+                return
+            self.changed = True
+            self.reload()
+            self.app.notify(f"Imported {feed.name}: {n} events.", timeout=5)
+
+        self.app.push_screen(FilePickerDialog("Import a calendar file", "an .ics file, e.g. your class schedule",
+                                              check, "Import"), done)
 
     def action_sync(self) -> None:
         if not self.feeds:

@@ -52,6 +52,9 @@ tools. README.md is the user-facing manual.
 - Google/Outlook calendar sync (read-only) is done: `core/calendar_sync.py` (icalendar + recurring-ical-events +
   tzdata) expands the subscribed .ics feeds listed in `_calendar/feeds.json` into `_calendar/_imported/<id>.md`.
   `CalendarStore.month` merges them, and `Event.feed` marks them read-only (CalendarPanel shows `EventInfoDialog`).
+  `.ics` files (e.g. a school's class schedule export) import as a feed with `Feed.file` (a copy in
+  `_calendar/files/`, read instead of fetched; same name = replace; remove = to Trash): `calendar_sync.import_file`,
+  API `POST /calendar/feeds/import`, TUI Calendars `i` (the generalized `FilePickerDialog`).
   Sync runs as a worker in `CalendarPanel.start_sync` on start (if stale) and every 30 min. The UI is
   `screens/calendar_feeds.py`. Tests pin `calendar_sync.LOCAL_TZ` and pass a fake `fetch`.
   **Pending:** two-way sync (OAuth: Google Calendar API / Microsoft Graph; needs a `uid` on `Event`).

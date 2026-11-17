@@ -537,3 +537,18 @@ def test_study_page_for_in_app_preview(client, vault, monkeypatch):
     assert "SelfOrg preview: fit" in fitted and fitted.index("SelfOrg preview: fit") < fitted.lower().rindex("</body>")
     assert "SelfOrg preview: fit" not in client.get("/study/page", params={"path": path}).text
     assert client.get("/study/page", params={"path": "bio.md"}).status_code == 400
+
+
+def test_import_ics_file_route(client, vault, tmp_path):
+    ics = tmp_path / "My Schedule.ics"
+    day = TODAY.strftime("%Y%m%d")
+    ics.write_text("\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:a", "SUMMARY:CS 201 - LEC",
+                              f"DTSTART:{day}T140000", f"DTEND:{day}T151500", "END:VEVENT", "END:VCALENDAR", ""]),
+                   encoding="utf-8")
+    r = client.post("/calendar/feeds/import", json={"path": str(ics), "color": "cyan"}).json()
+    assert (r["name"], r["imported"], r["url"]) == ("My Schedule", 1, "") and r["file"].startswith("_calendar/files/")
+    evs = client.get("/calendar/events", params={"start": TODAY.isoformat(), "end": TODAY.isoformat()}).json()
+    lec = next(e for e in evs if e["title"] == "CS 201 - LEC")
+    assert lec["kind"] == "feed" and not lec["editable"] and lec["start"] == "14:00"  # read-only, like subscriptions
+    (tmp_path / "notes.txt").write_text("x")
+    assert client.post("/calendar/feeds/import", json={"path": str(tmp_path / "notes.txt")}).status_code == 400

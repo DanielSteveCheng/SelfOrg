@@ -3,8 +3,13 @@
 Both services give each calendar a private "secret iCal address" (an .ics link).
 You add those links once; they're stored in the vault so every computer has them:
 
-    <vault>/_calendar/feeds.json              [{"id", "name", "url", "color", "enabled"}]
+    <vault>/_calendar/feeds.json              [{"id", "name", "url", "color", "enabled", "file"}]
     <vault>/_calendar/_imported/<id>.md       expanded events (same line format as your own)
+    <vault>/_calendar/files/<id>.ics          an .ics *file* you imported (e.g. a class schedule
+                                              downloaded from the school's student system)
+
+An imported file works like a subscription that never changes: read-only, synced to your other
+computers with the vault, and replaced by importing a newer file under the same name.
 
 Syncing downloads each calendar, expands repeating events (RRULE / EXDATE /
 moved occurrences, any time zone incl. Outlook's Windows names) into individual
@@ -27,7 +32,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from selforg.core.events import DEFAULT_COLOR, EVENT_COLORS, Event
-from selforg.core.files import atomic_write, atomic_write_json
+from selforg.core.files import atomic_write, atomic_write_bytes, atomic_write_json
 
 FEEDS_FILE = Path("_calendar") / "feeds.json"
 IMPORT_DIR = Path("_calendar") / "_imported"
@@ -41,13 +46,18 @@ class SyncError(RuntimeError):
     pass
 
 
+FILES_DIR = Path("_calendar") / "files"
+MAX_ICS_BYTES = 20 * 1024 * 1024
+
+
 @dataclass
 class Feed:
     id: str
     name: str
-    url: str
+    url: str  # "" for an imported file
     color: str = "blue"
     enabled: bool = True
+    file: str = ""  # an imported .ics, relative to the vault (e.g. "_calendar/files/x.ics")
 
 
 # ---- the list of subscribed calendars ---------------------------------------------
@@ -63,7 +73,7 @@ def load_feeds(vault_root: Path) -> list[Feed]:
         try:
             feeds.append(Feed(str(item["id"]), str(item["name"]), str(item["url"]),
                               item.get("color", "blue") if item.get("color") in EVENT_COLORS else "blue",
-                              bool(item.get("enabled", True))))
+                              bool(item.get("enabled", True)), str(item.get("file", ""))))
         except (KeyError, TypeError):
             continue
     return feeds
@@ -86,7 +96,7 @@ def add_feed(vault_root: Path, name: str, url: str, color: str = "blue") -> Feed
     name = name.strip() or "Calendar"
     url = normalize_url(url)
     feeds = load_feeds(vault_root)
-    if any(f.url == url for f in feeds):
+    if any(f.url and f.url == url for f in feeds):
         raise SyncError("That calendar is already added.")
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "calendar"
     feed = Feed(f"{slug}-{hashlib.sha1(url.encode()).hexdigest()[:6]}", name, url,
@@ -95,8 +105,37 @@ def add_feed(vault_root: Path, name: str, url: str, color: str = "blue") -> Feed
     return feed
 
 
+def import_file(vault_root: Path, name: str, data: bytes, color: str = "blue",
+                today: date | None = None) -> tuple[Feed, int]:
+    """Add a calendar from an .ics file (or replace the file of the imported calendar with this
+    name). Keeps a copy in the vault and shows its events right away. Returns (feed, events)."""
+    if len(data) > MAX_ICS_BYTES:
+        raise SyncError("That file is too large (over 20 MB)")
+    if b"BEGIN:VCALENDAR" not in data[:2000].upper():
+        raise SyncError("That isn't a calendar file (.ics).")
+    name = name.strip() or "Class schedule"
+    feeds = load_feeds(vault_root)
+    old = next((f for f in feeds if f.file and f.name.casefold() == name.casefold()), None)
+    if old:
+        feed = old
+    else:
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "calendar"
+        feed = Feed(f"{slug}-{hashlib.sha1(data).hexdigest()[:6]}", name, "",
+                    color if color in EVENT_COLORS else "blue")
+    feed.file = (FILES_DIR / f"{feed.id}.ics").as_posix()
+    # Check it parses before keeping it (raises SyncError with the reason).
+    parse_events(data, feed, (today or date.today()) - SYNC_PAST, (today or date.today()) + SYNC_FUTURE)
+    atomic_write_bytes(vault_root / feed.file, data)
+    save_feeds(vault_root, feeds if old else feeds + [feed])
+    return feed, sync_feed(vault_root, feed, today)
+
+
 def remove_feed(vault_root: Path, feed_id: str) -> None:
+    feed = next((f for f in load_feeds(vault_root) if f.id == feed_id), None)
     save_feeds(vault_root, [f for f in load_feeds(vault_root) if f.id != feed_id])
+    if feed and feed.file and (vault_root / feed.file).exists():
+        from selforg.core.vault import Vault
+        Vault(vault_root).trash(vault_root / feed.file)  # restorable from the Trash
     cache = vault_root / IMPORT_DIR / f"{feed_id}.md"
     if cache.exists():
         cache.unlink()  # derived data: the events still live in Google / Outlook
@@ -203,9 +242,17 @@ def parse_events(ics: bytes, feed: Feed, start: date, end: date) -> list[Event]:
 
 
 def sync_feed(vault_root: Path, feed: Feed, today: date | None = None, fetch=fetch_ics) -> int:
-    """Download one calendar and rewrite its cache. Returns the number of events."""
+    """Download one calendar (or read its imported file) and rewrite its cache. Returns the
+    number of events."""
     today = today or date.today()
-    events = parse_events(fetch(feed.url), feed, today - SYNC_PAST, today + SYNC_FUTURE)
+    if feed.file:
+        try:
+            data = (vault_root / feed.file).read_bytes()
+        except OSError:
+            raise SyncError("The imported calendar file is missing. Import it again.") from None
+    else:
+        data = fetch(feed.url)
+    events = parse_events(data, feed, today - SYNC_PAST, today + SYNC_FUTURE)
     out = vault_root / IMPORT_DIR / f"{feed.id}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     header = (f"<!-- synced {datetime.now().isoformat(timespec='seconds')} · {len(events)} events -->\n"
@@ -228,5 +275,5 @@ def sync_all(vault_root: Path, fetch=fetch_ics) -> dict[str, str | None]:
     return results
 
 
-__all__ = ["DEFAULT_COLOR", "Feed", "SyncError", "add_feed", "fetch_ics", "last_synced", "load_feeds",
+__all__ = ["DEFAULT_COLOR", "Feed", "SyncError", "add_feed", "fetch_ics", "import_file", "last_synced", "load_feeds",
            "parse_events", "remove_feed", "save_feeds", "sync_all", "sync_feed", "update_feed"]

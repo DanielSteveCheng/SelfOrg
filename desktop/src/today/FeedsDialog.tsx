@@ -1,6 +1,6 @@
 // Subscribed Google / Outlook calendars (read-only .ics feeds, core/calendar_sync.py).
 import { useEffect, useRef, useState } from "react";
-import { api, errorText, runJob } from "../api";
+import { api, desktop, errorText, runJob } from "../api";
 import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls } from "../components/ui";
 import { EVENT_HEX } from "../theme";
@@ -52,6 +52,20 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
     }
   };
 
+  /** An .ics file (e.g. a class schedule download). Same name as an imported calendar = replace it. */
+  const importFile = async (path?: string, name = "") => {
+    const file = path ?? (await desktop.pickFiles({ filters: [{ name: "Calendar file", extensions: ["ics"] }] }))[0];
+    if (!file) return;
+    try {
+      const r = await api.post<Feed & { imported: number }>("/calendar/feeds/import", { path: file, name, color });
+      toast(`Imported ${r.name}: ${r.imported} events.`, { kind: "success" });
+      await load();
+      onChanged();
+    } catch (err) {
+      toast(errorText(err), { kind: "error", title: "Couldn't import that file" });
+    }
+  };
+
   const update = async (feed: Feed, patch: Partial<Feed>) => {
     await api.put(`/calendar/feeds/${feed.id}`, patch);
     await load();
@@ -67,6 +81,7 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
         if (tag === "INPUT" || tag === "SELECT" || e.ctrlKey || e.altKey) return;
         const k = e.key;
         if (k === "n") urlRef.current?.focus();
+        else if (k === "i") void importFile();
         else if (k === "s") void sync();
         else if ((k === "d" || k === "Delete") && feeds[sel]) setRemoving(feeds[sel]);
         else if (k === "ArrowDown") setSel((s) => Math.min(s + 1, feeds.length - 1));
@@ -80,12 +95,24 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
           <Button variant="primary" onClick={sync} disabled={busy} title="Download the latest events from every calendar (s)">
             {busy ? "Syncing…" : "Sync now"}
           </Button>
-          <span className="ml-auto text-[0.8rem] text-muted">Synced automatically every 30 minutes. Read-only.</span>
+          <Button onClick={() => void importFile()} title="Add a calendar from an .ics file, e.g. your class schedule (i). You can also drop the file here.">
+            Import .ics file…
+          </Button>
+          <span className="ml-auto text-[0.8rem] text-muted">Read-only. Links sync every 30 minutes.</span>
         </>
       }
     >
+      <div
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          const file = [...e.dataTransfer.files].find((f) => f.name.toLowerCase().endsWith(".ics"));
+          if (file) void importFile(desktop.pathForFile(file));
+          else toast("Drop an .ics calendar file.", { kind: "warning" });
+        }}
+      >
       {feeds.length === 0 ? (
-        <Empty>No calendars yet. Add one with its secret iCal / .ics address below.</Empty>
+        <Empty>No calendars yet. Add one with its secret iCal / .ics address below, or import (or drop) an .ics file.</Empty>
       ) : (
         <ul tabIndex={0} role="listbox" aria-label="Calendars" className="mb-4 divide-y divide-line rounded-md border border-line outline-none focus:border-accent">
           {feeds.map((f, i) => (
@@ -105,8 +132,13 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
               <span className="h-3 w-3 rounded-full" style={{ background: EVENT_HEX[f.color] }} />
               <span className="flex-1 truncate font-medium">{f.name}</span>
               <span className="text-muted">
-                {f.synced ? `${f.events} events · ${new Date(f.synced).toLocaleString()}` : "not synced yet"}
+                {f.file ? `from file · ${f.events} events` : f.synced ? `${f.events} events · ${new Date(f.synced).toLocaleString()}` : "not synced yet"}
               </span>
+              {f.file && (
+                <Button variant="ghost" onClick={() => void importFile(undefined, f.name)} title="Import a newer file for this calendar (e.g. next term's schedule)">
+                  Replace…
+                </Button>
+              )}
               <Button variant="ghost" onClick={() => setRemoving(f)} title="Stop showing this calendar (d)">
                 Remove
               </Button>
@@ -114,6 +146,7 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
           ))}
         </ul>
       )}
+      </div>
       <form
         className="grid grid-cols-[1fr_2fr_auto] items-end gap-2"
         onSubmit={(e) => {
@@ -141,7 +174,9 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
       {removing && (
         <ChoiceDialog
           title="Remove calendar"
-          message={<>Stop showing “{removing.name}”? Its events stay in Google / Outlook.</>}
+          message={removing.file
+            ? <>Remove “{removing.name}”? Its stored copy of the file goes to the Trash (restorable).</>
+            : <>Stop showing “{removing.name}”? Its events stay in Google / Outlook.</>}
           choices={[
             {
               label: "Remove",

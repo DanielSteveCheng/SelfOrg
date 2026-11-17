@@ -390,6 +390,16 @@ How it works:
 - **Keep the links private.** Anyone with a secret address can read that calendar. If one
   leaks, use "Reset" next to it in Google (or unpublish it in Outlook), then add the new link.
 
+**Importing a calendar file (.ics), e.g. your class schedule.** Many schools' student systems
+(PeopleSoft and others) let you download your class schedule as an `.ics` file. In the Calendars
+window click **Import .ics file…** (or press `i`) and pick it. In the desktop app you can also drop
+the file onto the window.
+- SelfOrg keeps a copy in the vault (`_calendar/files/`), so your other computers get it too.
+- Its classes show read-only in their own color, including weekly repeats and skipped holidays.
+- Next term, use **Replace…** on that calendar (or import a file with the same name) to swap in
+  the new schedule.
+- **Remove** sends the stored copy to the Trash.
+
 Events you create in SelfOrg don't appear in Google / Outlook yet (two-way sync is on the
 [Roadmap](#roadmap)).
 

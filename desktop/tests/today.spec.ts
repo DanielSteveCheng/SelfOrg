@@ -113,3 +113,30 @@ test("tabs, views, weather and theme", async () => {
   await page.getByTitle("Light / dark theme").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
+
+test("calendars: import a class schedule .ics file (read-only)", async () => {
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+  const ics = path.join(tmp, "My Class Schedule.ics");
+  fs.writeFileSync(ics, ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:lec@school", "SUMMARY:CS 201 - LEC",
+    `DTSTART:${ymd}T140000`, `DTEND:${ymd}T151500`, "RRULE:FREQ=WEEKLY;COUNT=3", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n"));
+  // The native file picker returns our file.
+  await s.app.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as typeof dialog.showOpenDialog;
+  }, ics);
+
+  await page.getByTitle("Subscribed Google / Outlook calendars").click();
+  const win = page.getByRole("dialog", { name: "Google & Outlook calendars" });
+  await win.getByRole("button", { name: "Import .ics file…" }).click();
+  await expect(win.getByRole("option", { name: /My Class Schedule/ })).toContainText("from file · 3 events");
+  await expect(page.getByText("Imported My Class Schedule: 3 events.")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const ev = page.locator(".fc-event", { hasText: "CS 201 - LEC" }).first();
+  await expect(ev).toBeVisible();
+  await ev.click(); // read-only: details, not the edit form
+  await expect(page.getByRole("dialog", { name: "CS 201 - LEC" })).toContainText("From “My Class Schedule”, an imported calendar file. Read-only");
+  const stored = fs.readdirSync(path.join(s.vault, "_calendar", "files"));
+  expect(stored).toHaveLength(1); // a copy in the vault, so it syncs to your other computers
+});

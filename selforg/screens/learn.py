@@ -71,14 +71,20 @@ class FilePickerDialog(ModalScreen):
     """
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, title: str = "Add your files"):
+    def __init__(self, title: str = "Add your files",
+                 kinds: str = "slides (.pptx), PDFs, Word (.docx), text or Markdown",
+                 check=None, button: str = "Add files"):
+        """check(text) -> (paths, error) validates the picked files (default: Learn materials)."""
         super().__init__()
         self.title_text = title
+        self.kinds = kinds
+        self.check = check or check_files
+        self.button = button
 
     def compose(self) -> ComposeResult:
         folders = _start_folders()
         with Vertical():
-            yield Static(f"[b]{self.title_text}[/b]  slides (.pptx), PDFs, Word (.docx), text or Markdown")
+            yield Static(f"[b]{self.title_text}[/b]  {self.kinds}")
             yield Label("Drag files here from File Explorer, paste their paths (separate with ;), or click them below")
             yield Input(placeholder='e.g. "C:\\Users\\you\\Downloads\\Lecture 3.pptx"', id="paths")
             with Horizontal(classes="row"):
@@ -88,7 +94,7 @@ class FilePickerDialog(ModalScreen):
             yield Static("", id="error")
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
-                yield Button("Add files", id="add", variant="primary")
+                yield Button(self.button, id="add", variant="primary")
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id == "start":
@@ -99,10 +105,10 @@ class FilePickerDialog(ModalScreen):
         current = [p for p in parse_paths(box.value)]
         if Path(event.path) not in current:
             box.value = "; ".join(str(p) for p in current + [Path(event.path)])
-        self.query_one("#error", Static).update(f"Added {Path(event.path).name}. Pick more, or click Add files.")
+        self.query_one("#error", Static).update(f"Added {Path(event.path).name}. Pick more, or click {self.button}.")
 
     def _submit(self) -> None:
-        paths, error = check_files(self.query_one("#paths", Input).value)
+        paths, error = self.check(self.query_one("#paths", Input).value)
         if not paths:
             self.query_one("#error", Static).update("Pick at least one file.")
             return

@@ -35,6 +35,9 @@ export interface CalEvent {
   repeat_label: string;
   kind: EventKind;
   editable: boolean;
+  // Subscribed calendars / imported files
+  feed_name?: string;
+  from_file?: boolean;
   // Canvas pseudo-events
   canvas_key?: string;
   url?: string;
@@ -51,6 +54,7 @@ export interface Feed {
   enabled: boolean;
   synced: string | null;
   events: number;
+  file: string; // "" = a subscription; else an imported .ics kept in the vault
 }
 
 export interface CanvasItem {

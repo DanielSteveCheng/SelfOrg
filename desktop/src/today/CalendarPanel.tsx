@@ -386,7 +386,9 @@ function EventInfo({ event, onClose }: { event: CalEvent; onClose: () => void })
       ? "A task's due date. Edit it in the task list."
       : event.kind === "canvas"
         ? `From Canvas${event.status ? ` (${event.status})` : ""}. Synced automatically.`
-        : "From a subscribed calendar (read-only here; edit it in Google / Outlook).";
+        : event.from_file
+          ? `From “${event.feed_name}”, an imported calendar file. Read-only: import a newer file to update it.`
+          : `From ${event.feed_name ? `“${event.feed_name}”, ` : ""}a subscribed calendar (read-only here; edit it in Google / Outlook).`;
   return (
     <Dialog
       title={event.title}

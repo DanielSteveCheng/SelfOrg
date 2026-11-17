@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -55,9 +56,15 @@ def events_between(ctx: Context, first: date, last: date) -> list[dict]:
     the same set the TUI's calendar shows."""
     root = ctx.root
     store = ctx.calendar
+    feeds = {f.id: f for f in calendar_sync.load_feeds(root)}
     out: list[dict] = []
+
+    def with_feed(e: Event) -> dict:
+        f = feeds.get(e.feed)  # which subscribed calendar or imported file it's from
+        return event_to_json(e, feed_name=f.name, from_file=bool(f.file)) if f else event_to_json(e)
+
     for y, m in _months(first, last):
-        out += [event_to_json(e) for e in store.month(y, m) if first <= e.day <= last]
+        out += [with_feed(e) for e in store.month(y, m) if first <= e.day <= last]
     for due, tasks in ctx.tasks.open_due().items():
         if first <= due <= last:
             for task in tasks:
@@ -152,7 +159,8 @@ class FeedEdit(BaseModel):
 def _feed_json(root, feed: calendar_sync.Feed) -> dict:
     synced, count = calendar_sync.last_synced(root, feed.id)
     return {"id": feed.id, "name": feed.name, "url": feed.url, "color": feed.color,
-            "enabled": feed.enabled, "synced": iso(synced), "events": count}
+            "enabled": feed.enabled, "synced": iso(synced), "events": count,
+            "file": feed.file}  # "" = a subscription; else an imported .ics kept in the vault
 
 
 @router.get("/feeds")
@@ -166,6 +174,28 @@ def add_feed(body: FeedNew, ctx: Context = Depends(get_ctx)) -> dict:
         raise EventError(f"Unknown color '{body.color}'")
     feed = calendar_sync.add_feed(ctx.root, body.name, body.url, body.color)
     return _feed_json(ctx.root, feed)
+
+
+class FeedImport(BaseModel):
+    path: str  # an .ics file on this computer (picked or dropped in the app)
+    name: str = ""  # default: the file's name; an existing imported calendar's name replaces it
+    color: str = "blue"
+
+
+@router.post("/feeds/import")
+def import_feed(body: FeedImport, ctx: Context = Depends(get_ctx)) -> dict:
+    """Add a calendar from an .ics file, e.g. a class schedule downloaded from the school's
+    student system. It's copied into the vault and shown read-only, like a subscription."""
+    file = Path(body.path)
+    if file.suffix.lower() != ".ics" or not file.is_file():
+        raise HTTPException(400, "Pick an .ics calendar file")
+    if file.stat().st_size > calendar_sync.MAX_ICS_BYTES:
+        raise HTTPException(400, "That file is too large (over 20 MB)")
+    if body.color not in EVENT_COLORS:
+        raise EventError(f"Unknown color '{body.color}'")
+    with ctx.lock:
+        feed, count = calendar_sync.import_file(ctx.root, body.name or file.stem, file.read_bytes(), body.color)
+    return _feed_json(ctx.root, feed) | {"imported": count}
 
 
 @router.put("/feeds/{feed_id}")

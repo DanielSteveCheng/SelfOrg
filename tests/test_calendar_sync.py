@@ -206,3 +206,66 @@ def test_calendar_ui_subscribe_and_read_only(tmp_path, monkeypatch):
             assert len([e for e in cal.store.month(2026, 11) if e.feed == feed_id]) == 3  # can't delete
 
     asyncio.run(run())
+
+
+# ---- an imported .ics file (e.g. a class schedule from the school's student system) ------
+
+SCHEDULE = b"""BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//School//Class Schedule//EN
+BEGIN:VEVENT
+UID:cs201-lec@school
+SUMMARY:CS 201 - LEC
+LOCATION:Science Hall 210
+DTSTART;TZID=America/New_York:20261117T093000
+DTEND;TZID=America/New_York:20261117T104500
+RRULE:FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261210T235959Z
+EXDATE;TZID=America/New_York:20261126T093000
+END:VEVENT
+BEGIN:VEVENT
+UID:cs201-final@school
+SUMMARY:CS 201 Final Exam
+DTSTART;TZID=America/New_York:20261215T120000
+DTEND;TZID=America/New_York:20261215T135000
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def test_import_ics_file(tmp_path):
+    from selforg.core.events import CalendarStore
+    today = date(2026, 11, 17)
+    feed, n = cs.import_file(tmp_path, "Class schedule", SCHEDULE, "cyan", today=today)
+    assert (feed.url, feed.file, feed.color) == ("", f"_calendar/files/{feed.id}.ics", "cyan")
+    assert (tmp_path / feed.file).read_bytes() == SCHEDULE  # a copy in the vault (syncs)
+    # Tue/Thu from Nov 17 to Dec 10, minus Thanksgiving (Nov 26) = 7 lectures, plus the final.
+    assert n == 8
+    nov = CalendarStore(tmp_path).month(2026, 11)
+    lec = [e for e in nov if e.title == "CS 201 - LEC"]
+    assert [e.day.day for e in lec] == [17, 19, 24]  # 26 skipped
+    assert lec[0].start == time(9, 30) and lec[0].location == "Science Hall 210" and lec[0].feed == feed.id
+
+    # Importing a newer file under the same name replaces it (no second calendar).
+    newer = SCHEDULE.replace(b"Science Hall 210", b"Room 101")
+    again, _ = cs.import_file(tmp_path, "class SCHEDULE", newer, today=today)
+    assert again.id == feed.id and len(cs.load_feeds(tmp_path)) == 1
+    assert next(e for e in CalendarStore(tmp_path).month(2026, 11) if e.title == "CS 201 - LEC").location == "Room 101"
+
+    # The regular sync reads the file; it never tries the network for it.
+    def no_network(url):
+        raise AssertionError("an imported file must not be downloaded")
+    assert cs.sync_all(tmp_path, fetch=no_network) == {feed.id: None}
+
+    # Removing it sends the stored copy to the vault's Trash (restorable).
+    cs.remove_feed(tmp_path, feed.id)
+    assert cs.load_feeds(tmp_path) == [] and not (tmp_path / feed.file).exists()
+    from selforg.core.vault import Vault
+    assert [i.name for i in Vault(tmp_path).trash_items()] == [f"{feed.id}.ics"]
+
+
+def test_import_rejects_non_calendars(tmp_path):
+    with pytest.raises(cs.SyncError, match="isn't a calendar"):
+        cs.import_file(tmp_path, "x", b"<html>schedule</html>")
+    with pytest.raises(cs.SyncError, match="Couldn't read"):
+        cs.import_file(tmp_path, "x", b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:garbage\n")
+    assert cs.load_feeds(tmp_path) == [] and not (tmp_path / "_calendar" / "files").exists()
