@@ -94,6 +94,16 @@ due-date pseudo-events can't be edited (API `_own()` guard). Canvas-synced class
 
 Steps 1–5 are done (Today, Notes, Study, Learn, Map).
 
+Recorded notes (done 2026-11-17, desktop only): `core/transcribe.py` (faster-whisper, local; GPU `large-v3-turbo`
+float16 with CPU `small` int8 fallback; pip CUDA DLLs added via `os.add_dll_directory`; `[mm:ss]` timestamps;
+```` ```transcript id=… audio="audio/…webm" ```` blocks). API `selforg/api/routes/transcribe.py`: load job, sessions, raw 16 kHz
+PCM chunks, `/audio` (supports seeking), cleanup job (`prompts/transcript_notes.md`). Desktop: `notes/recorder.ts` (MediaRecorder
+Opus + 16 kHz pieces cut at the quietest point), `notes/transcriptBlock.ts` (insert/append/changeFilter protection),
+the transcript widget in `livePreview.ts`. Extra: `pip install -e ".[transcribe]"`. UI tests use Chromium's fake mic
+plus a fake transcriber (`--fake-network`). **Never read stdin in a thread in the API** (Windows deadlocks native
+imports); the app stops it via `POST /shutdown`, plus `--parent-pid`. Debug: `SELFORG_API_DEBUG=1`
+(+ `SELFORG_API_STACKS=<file>` for thread dumps).
+
 Notes for Claude (done 2026-11-13): `study.make_*(instructions=…)` append "Extra instructions from the student"
 to the system prompt (`with_instructions`); they're stored as deck JSON `instructions`, cheat sheet front matter
 `instructions:` and a guide header `<!-- instructions: … -->`, read back into `StudyItem.extra["instructions"]`.

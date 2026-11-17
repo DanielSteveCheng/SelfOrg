@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
-from selforg.core import skills, srs, study
+from selforg.core import export, skills, srs, study
+from selforg.core.vault import wikilinks_to_markdown
 
 router = APIRouter(prefix="/study", tags=["study"])
 
@@ -123,3 +125,61 @@ def delete(body: PathBody, ctx: Context = Depends(get_ctx)) -> dict:
                 (study.SUFFIX["cards"], study.SUFFIX["sheet"]))):
             ctx.vault.trash(p)
     return {"ok": True}
+
+
+# Added to the preview copy only (?fit=1): shrink a fixed-size page (a cheat sheet is 8.5 in wide)
+# to the frame's width, after the page's own layout script has run, and again on every resize.
+# Printing uses the page without it, so paper output is unchanged.
+FIT_SCRIPT = """<script>/* SelfOrg preview: fit the page to the window's width */
+(function () {
+  function fit() {
+    var b = document.body, d = document.documentElement;
+    if (!b) return;
+    b.style.zoom = "";
+    // Measure, scale, and measure again: margins around the body don't scale, so one pass
+    // can come up a few pixels short. This settles in a step or two.
+    // clientWidth: the visible width, without the vertical scrollbar.
+    for (var i = 0; i < 6 && d.scrollWidth > d.clientWidth; i++) {
+      var s = Number(b.style.zoom || 1) * (d.clientWidth - 2) / d.scrollWidth;
+      b.style.zoom = String(Math.max(0.1, s));
+    }
+  }
+  window.addEventListener("load", function () { setTimeout(fit, 60); });
+  window.addEventListener("resize", fit);
+  window.addEventListener("beforeprint", function () { document.body.style.zoom = ""; });
+  window.addEventListener("afterprint", fit);
+})();
+</script>"""
+
+
+def _with_fit(html: str) -> str:
+    i = html.lower().rfind("</body>")
+    return html[:i] + FIT_SCRIPT + html[i:] if i >= 0 else html + FIT_SCRIPT
+
+
+@router.get("/page", response_class=HTMLResponse)
+def page(path: str, fit: bool = False, ctx: Context = Depends(get_ctx)) -> HTMLResponse:
+    """A study item as a web page, for the in-app preview (and Print / Save as PDF): a deck's or
+    cheat sheet's page (rebuilt if missing), or a guide rendered like Preview. The desktop app
+    loads it in a frame from this server's own address (with ?t=<token>), because the pages run
+    their own scripts and load fonts / math rendering from CDNs."""
+    item = ctx.path(path)
+    if item.parent.name != study.STUDY_DIR:
+        raise HTTPException(400, "Not a study item")
+    stem = item.stem
+    if item.suffix == ".json" and stem.endswith(study.SUFFIX["cards"]):
+        html = item.with_suffix(".html")
+        if not html.exists():
+            study.rebuild_deck_html(item)
+    elif item.suffix == ".md" and stem.endswith(study.SUFFIX["sheet"]):
+        html = item.with_suffix(".html")
+        if not html.exists():
+            study.rebuild_cheatsheet(item)
+    elif item.suffix == ".md" and stem.endswith(study.SUFFIX["guide"]):
+        text = item.read_text(encoding="utf-8", errors="replace")
+        body = export.to_html(wikilinks_to_markdown(text), stem)
+    else:
+        raise HTTPException(400, "Not a study item")
+    if item.suffix != ".md" or not stem.endswith(study.SUFFIX["guide"]):
+        body = html.read_text(encoding="utf-8")
+    return HTMLResponse(_with_fit(body) if fit else body, headers={"Cache-Control": "no-store"})

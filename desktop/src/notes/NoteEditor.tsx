@@ -7,7 +7,8 @@ import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view
 import { tags as t } from "@lezer/highlight";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { indent, outdent, toggleBullets, toggleWrap } from "./commands";
-import { livePreview, type PreviewHandlers } from "./livePreview";
+import { livePreview, type PreviewHandlers, setRecording } from "./livePreview";
+import { protectBlock } from "./transcriptBlock";
 
 export interface EditorHandle {
   view(): EditorView | null;
@@ -16,6 +17,9 @@ export interface EditorHandle {
   redo(): void;
   focus(): void;
   goToLine(line: number): void; // 0-based, like the API's search hits
+  /** Start (block id) or stop (null) recording into a transcript block: protects the block
+   * from typing and shows its live badge. */
+  record(blockId: string | null): void;
 }
 
 interface Props extends PreviewHandlers {
@@ -50,7 +54,10 @@ const NoteEditor = forwardRef<EditorHandle, Props>(function NoteEditor(props, re
   const handlers = useRef<PreviewHandlers>({
     openWiki: (target) => latest.current.openWiki(target),
     openUrl: (url) => latest.current.openUrl(url),
+    playAt: (audio, seconds) => latest.current.playAt(audio, seconds),
+    cleanup: (blockId) => latest.current.cleanup(blockId),
   }).current;
+  const guard = useRef(new Compartment());
   const loadedKey = useRef(props.docKey);
 
   // Create the editor once; later documents are loaded into it.
@@ -82,6 +89,7 @@ const NoteEditor = forwardRef<EditorHandle, Props>(function NoteEditor(props, re
         markdown({ base: markdownLanguage }), // GFM: tables, task lists, strikethrough; Enter continues lists
         syntaxHighlighting(rawStyle),
         liveComp.of(on ? livePreview(handlers) : []),
+        guard.current.of([]),
         placeholder("Start writing…"),
         keymap.of([
           { key: "Mod-b", run: toggleWrap("**") },
@@ -116,6 +124,11 @@ const NoteEditor = forwardRef<EditorHandle, Props>(function NoteEditor(props, re
     undo: () => view.current && (undo(view.current), view.current.focus()),
     redo: () => view.current && (redo(view.current), view.current.focus()),
     focus: () => view.current?.focus(),
+    record: (blockId) => {
+      view.current?.dispatch({
+        effects: [guard.current.reconfigure(blockId ? protectBlock(blockId) : []), setRecording.of(blockId)],
+      });
+    },
     goToLine: (line) => {
       const v = view.current;
       if (!v) return;

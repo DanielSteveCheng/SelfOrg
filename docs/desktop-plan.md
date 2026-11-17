@@ -20,9 +20,11 @@ Decided 2026-11-17. Work is on the branch `desktop`.
   - drag-to-move events
 
 ## How it fits together (as built)
-- `python -m selforg.api --watch-stdin` binds 127.0.0.1 on a free port and prints
+- `python -m selforg.api --parent-pid <electron pid>` binds 127.0.0.1 on a free port and prints
   `SELFORG_API_READY {"port": N}`. Electron passes the token in `SELFORG_API_TOKEN`, so it never
-  shows in the process list. The API exits when its stdin closes, so it never outlives the app.
+  shows in the process list. On quit Electron calls `POST /shutdown` (a clean stop); if Electron dies,
+  the parent-PID watch stops the API. (It used to watch stdin, but a thread blocked on a pipe read
+  deadlocks native imports such as numpy on Windows.)
   `SELFORG_HOME` replaces `~/.selforg`, and `--fake-network` stubs weather, radar and stocks
   (both are used by the UI tests).
 - Every request needs the `X-SelfOrg-Token` header (or `?t=`). CORS allows only Vite's dev
@@ -92,6 +94,11 @@ desktop/tests/      Playwright tests for the UI
 ## Later
 Phone access (see CLAUDE.md) becomes mostly "serve the same React app on the LAN", with
 pairing and a mobile layout.
+
+## Recorded notes (done 2026-11-17)
+Local Whisper (`core/transcribe.py`), a live transcript block in the note (protected while recording),
+audio in `audio/` next to the note with clickable timestamps, and Claude notes from the transcript.
+Verified on the RTX 3070 Ti with real speech: about 10 s of audio transcribed in about 3 s on the first call.
 
 ## Grades from Canvas (done 2026-11-17)
 `core/canvas_grades.py` (pure apart from `fetch`) reads `GET /api/v1/courses?enrollment_state=active&include[]=total_scores`

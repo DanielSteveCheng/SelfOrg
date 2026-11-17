@@ -8,6 +8,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const DEV = process.argv.includes("--dev");
+
+// UI tests: a fake microphone (a test tone) and no permission prompt.
+if (process.env.SELFORG_FAKE_MEDIA) {
+  app.commandLine.appendSwitch("use-fake-device-for-media-stream");
+  app.commandLine.appendSwitch("use-fake-ui-for-media-stream");
+  // A WAV to play as the microphone (end-to-end checks with real speech), instead of a tone.
+  if (process.env.SELFORG_FAKE_AUDIO_FILE) app.commandLine.appendSwitch("use-file-for-fake-audio-capture", process.env.SELFORG_FAKE_AUDIO_FILE);
+}
 const REPO = path.resolve(__dirname, "..", "..");
 const TOKEN = crypto.randomBytes(24).toString("base64url");
 
@@ -25,7 +33,7 @@ function pythonPath() {
 // Start `python -m selforg.api` and resolve with its base URL once it prints its port.
 function startApi() {
   return new Promise((resolve, reject) => {
-    const args = ["-m", "selforg.api", "--watch-stdin"];
+    const args = ["-m", "selforg.api", "--parent-pid", String(process.pid)];
     const vault = argValue("--vault") || process.env.SELFORG_VAULT;
     if (vault) args.push("--vault", vault);
     // Extra flags, e.g. for UI tests: "--fake-network --no-background"
@@ -50,7 +58,7 @@ function startApi() {
     });
     proc.stderr.on("data", (chunk) => {
       errText = (errText + chunk.toString()).slice(-4000);
-      if (DEV) process.stderr.write(chunk);
+      if (DEV || process.env.SELFORG_API_DEBUG) process.stderr.write(chunk);
     });
     proc.on("error", (err) => { clearTimeout(timer); reject(err); });
     proc.on("exit", (code) => {
@@ -63,14 +71,25 @@ function startApi() {
 
 function stopApi() {
   if (!api) return;
-  const { proc } = api;
-  try { proc.stdin.end(); } catch { /* already closed */ } // --watch-stdin: exits cleanly
+  const { proc, base } = api;
+  // Ask it to stop cleanly (it stops running Claude jobs); kill it if it hasn't after 3 s.
+  fetch(base + "/shutdown", { method: "POST", headers: { "X-SelfOrg-Token": TOKEN } }).catch(() => {});
   setTimeout(() => { if (proc.exitCode === null) proc.kill(); }, 3000).unref();
 }
 
 function argValue(name) {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : null;
+}
+
+// The microphone (for recorded notes) is the only device permission, and only for our page.
+function allowMicrophoneOnly(ses) {
+  const ours = (url) => url.startsWith("http://127.0.0.1:5173") || url.startsWith("file:");
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const audioOnly = permission === "media" && (details.mediaTypes || []).every((t) => t === "audio");
+    callback(audioOnly && ours(details.requestingUrl || wc.getURL()));
+  });
+  ses.setPermissionCheckHandler((wc, permission, origin) => permission === "media" && ours(origin || ""));
 }
 
 function createWindow() {
@@ -87,8 +106,10 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      autoplayPolicy: "no-user-gesture-required", // recording starts after the model loads, not on the click itself
     },
   });
+  allowMicrophoneOnly(win.webContents.session);
   // Links open in the normal browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
@@ -111,6 +132,35 @@ ipcMain.handle("open-external", (_e, url) => {
 });
 ipcMain.handle("open-path", (_e, p) => (typeof p === "string" ? shell.openPath(p) : "bad path"));
 ipcMain.handle("show-in-folder", (_e, p) => { if (typeof p === "string") shell.showItemInFolder(p); });
+// Print or save a study page as PDF without a browser: load it in a hidden window first.
+// Only pages from our own API are allowed.
+ipcMain.handle("print-page", async (_e, options) => {
+  const { url, pdf, name } = options || {};
+  if (typeof url !== "string" || !api || !url.startsWith(api.base + "/")) return { error: "Not a SelfOrg page" };
+  let savePath = null;
+  if (pdf) {
+    const safe = String(name || "study").replace(/[<>:"/\\|?*]+/g, " ").trim() || "study";
+    const res = await dialog.showSaveDialog(win, { defaultPath: safe + ".pdf", filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    savePath = res.filePath;
+  }
+  const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+  try {
+    await page.loadURL(url);
+    await new Promise((r) => setTimeout(r, 1200)); // web fonts, math rendering and the sheet's auto-fit
+    if (savePath) {
+      const data = await page.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true });
+      fs.writeFileSync(savePath, data);
+      return { file: savePath };
+    }
+    const ok = await new Promise((resolve) => page.webContents.print({ printBackground: true }, (success) => resolve(success)));
+    return { printed: ok };
+  } catch (err) {
+    return { error: String(err.message || err) };
+  } finally {
+    page.destroy();
+  }
+});
 ipcMain.handle("pick-folder", async (_e, defaultPath) => {
   const result = await dialog.showOpenDialog(win, {
     properties: ["openDirectory", "createDirectory"],

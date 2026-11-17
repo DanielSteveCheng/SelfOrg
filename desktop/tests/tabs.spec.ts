@@ -20,10 +20,12 @@ test("study: make flashcards, then review them with keys", async () => {
   await expect(page.getByRole("listbox", { name: "Study items" })).toBeFocused();
   await page.keyboard.press("n");
   const dialog = page.getByRole("dialog", { name: "Make something new" });
-  await dialog.getByRole("option", { name: "bio.md" }).click();
+  await dialog.getByRole("treeitem", { name: "bio" }).click();
   await dialog.getByRole("button", { name: "Next" }).click();
   await page.getByRole("dialog", { name: "Make flashcards" }).getByRole("button", { name: "Make it" }).click();
   await expect(page.getByRole("option", { name: /Test deck/ })).toContainText("2 new");
+  // The selected item's page is previewed in the app (right half), not in a browser.
+  await expect(page.frameLocator('iframe[title="Study page preview"]').getByText("What is a test?").first()).toBeAttached();
 
   await page.getByRole("listbox", { name: "Study items" }).focus();
   await page.keyboard.press("Enter");
@@ -50,7 +52,9 @@ test("learn: tick steps and talk to the tutor", async () => {
   await expect(page.getByRole("option", { name: /Go/ })).toContainText("1/2 steps");
   await page.getByRole("textbox", { name: "Ask the tutor" }).fill("teach me");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("region", { name: "Tutor" })).toContainText("A **tidy** point");
+  const tutor = page.getByRole("region", { name: "Tutor" });
+  await expect(tutor.locator("strong", { hasText: "tidy" })).toBeVisible(); // Markdown, not **tidy**
+  await expect(tutor).not.toContainText("**");
 });
 
 test("ask: an answer with citations that open the note", async () => {
@@ -60,6 +64,8 @@ test("ask: an answer with citations that open the note", async () => {
   await page.keyboard.type("What do mitochondria do?");
   await page.keyboard.press("Enter");
   await expect(page.getByText("A tidy point")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Ask your notes" }).locator("strong", { hasText: "tidy" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Ask your notes" })).not.toContainText("**");
   await expect(page.getByRole("region", { name: "Sources" })).toContainText("bio");
   await page.getByRole("button", { name: "[1]", exact: true }).click();
   await expect(page.getByRole("region", { name: "Note" })).toContainText("Mitochondria");
@@ -131,4 +137,58 @@ test("grades: import a class from Canvas and keep it linked", async () => {
   await expect(page.getByText(/synced from Canvas. Use “Stop syncing” first/)).toBeVisible();
   await page.getByRole("button", { name: "Stop syncing" }).click();
   await expect(page.getByRole("region", { name: "Class", exact: true })).not.toContainText("Canvas says");
+});
+
+test("study: a cheat sheet preview fits the window at any size", async () => {
+  const { page, app } = s;
+  await page.keyboard.press("3");
+  await page.keyboard.press("n");
+  const dialog = page.getByRole("dialog", { name: "Make something new" });
+  await dialog.getByRole("radio", { name: "cheat sheet" }).check();
+  await dialog.getByRole("treeitem", { name: "bio" }).click();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("dialog", { name: "Make cheat sheet" }).getByRole("button", { name: "Make it" }).click();
+  await expect(page.getByRole("option", { name: /cheat sheet|Organized|bio/ }).first()).toBeVisible();
+
+  const frame = async () => {
+    await expect.poll(() => page.frames().some((f) => f.url().includes("/study/page") && f.url().includes("fit=true"))).toBe(true);
+    return page.frames().find((f) => f.url().includes("/study/page") && f.url().includes("fit=true"))!;
+  };
+  // Nothing sticks out sideways: the 8.5-inch page is scaled down to the frame.
+  const overflow = async () => (await frame()).evaluate(() => {
+    const zoom = Number(document.body.style.zoom || 1);
+    const d = document.documentElement; // clientWidth excludes the vertical scrollbar
+    return { cut: d.scrollWidth > d.clientWidth, zoom };
+  });
+  await expect.poll(async () => (await overflow()).cut).toBe(false);
+  const big = (await overflow()).zoom;
+  expect(big).toBeLessThan(1);
+
+  // A smaller window: it re-fits instead of cutting the page off.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
+  await expect.poll(async () => (await overflow()).zoom).toBeLessThan(big);
+  await expect.poll(async () => (await overflow()).cut).toBe(false);
+
+  // The print copy is the real size (no fit script).
+  const res = await page.evaluate(async (url) => (await fetch(url)).text(), (await frame()).url().replace("&fit=true", ""));
+  expect(res).not.toContain("SelfOrg preview: fit");
+});
+
+test("study: the New dialog shows notes as a folder tree", async () => {
+  const { page } = s;
+  s.write("Classes/CS201/lec1.md", "# Lecture 1\n");
+  await page.keyboard.press("3");
+  await page.keyboard.press("n");
+  const tree = page.getByRole("dialog", { name: "Make something new" }).getByRole("tree", { name: "Sources" });
+  const classes = tree.getByRole("treeitem", { name: "Classes" });
+  await expect(classes).toHaveAttribute("aria-expanded", "false");
+  await expect(tree.getByRole("treeitem", { name: "lec1" })).toHaveCount(0); // inside a closed folder
+  await classes.click();
+  await tree.getByRole("treeitem", { name: "CS201" }).click();
+  const lec = tree.getByRole("treeitem", { name: "lec1" });
+  await expect(lec).toHaveAttribute("style", /padding-left: 2\.2rem/); // nested two levels deep
+  await page.getByPlaceholder("Filter by name…").fill("lec");
+  await expect(tree.getByRole("treeitem")).toHaveText(["▾Classes", "▾CS201", "lec1"]);
+  await lec.dblclick();
+  await expect(page.getByRole("dialog", { name: "Make flashcards" })).toContainText("Classes/CS201/lec1.md");
 });

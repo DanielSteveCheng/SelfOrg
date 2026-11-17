@@ -1,8 +1,9 @@
 // The Ask tab: ask questions answered only from your notes (core/ask.py: offline search, then
 // Claude). Answers cite sources [n]; clicking one opens the note at that spot.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, desktop, errorText, waitJob } from "../api";
 import { useToast } from "../components/toast";
+import Markdown from "../components/Markdown";
 import { Button, Empty, inputCls, Panel, Toolbar } from "../components/ui";
 import { useApp } from "../context";
 import { flattenTree, type Job, type TreeNode } from "../types";
@@ -127,11 +128,11 @@ export default function AskView({ active }: { active: boolean }) {
             <div key={i} className="space-y-2">
               <div className="ml-auto max-w-[80%] rounded-panel bg-accent/15 px-3 py-2 text-[0.92rem]">{t.question}</div>
               <div
-                className={`max-w-[92%] rounded-panel bg-raised px-3 py-2 text-[0.92rem] leading-relaxed whitespace-pre-wrap ${shown === i ? "ring-1 ring-accent/40" : ""}`}
+                className={`max-w-[92%] rounded-panel bg-raised px-3 py-2 text-[0.92rem] ${shown === i ? "ring-1 ring-accent/40" : ""}`}
                 onClick={() => t.answer && setShown(i)}
               >
                 {t.error ? <span className="text-danger">{t.error}</span>
-                  : t.answer ? <Cited text={t.answer.text} sources={t.answer.sources} onOpen={openSource} />
+                  : t.answer ? <AnswerText answer={t.answer} onOpen={openSource} />
                   : <span className="text-muted">Searching your notes and asking Claude…</span>}
               </div>
             </div>
@@ -176,22 +177,11 @@ export default function AskView({ active }: { active: boolean }) {
   );
 }
 
-/** The answer with its [n] citations as links to the source. */
-function Cited({ text, sources, onOpen }: { text: string; sources: Source[]; onOpen(s: Source): void }) {
-  const parts = text.split(/(\[\d+\])/g);
-  return (
-    <>
-      {parts.map((p, i) => {
-        const m = /^\[(\d+)\]$/.exec(p);
-        const s = m ? sources[Number(m[1]) - 1] : undefined;
-        return s ? (
-          <button key={i} className="mx-0.5 font-mono text-[0.8rem] text-accent hover:underline" title={s.label} onClick={() => onOpen(s)}>
-            {p}
-          </button>
-        ) : (
-          <span key={i}>{p.replace(/\*\*(.+?)\*\*/g, "$1")}</span>
-        );
-      })}
-    </>
-  );
+/** An answer in Markdown; its [n] citations open the source. */
+function AnswerText({ answer, onOpen }: { answer: Answer; onOpen(s: Source): void }) {
+  const onCite = useCallback((n: number) => {
+    const s = answer.sources[n - 1];
+    if (s) onOpen(s);
+  }, [answer, onOpen]);
+  return <Markdown text={answer.text} onCite={onCite} />;
 }

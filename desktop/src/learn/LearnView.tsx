@@ -2,6 +2,7 @@
 // your files), materials, and "Export skill" for Claude Code. core/learn.py does the work.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, desktop, errorText, runJob } from "../api";
+import Markdown from "../components/Markdown";
 import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { type NavTarget, useApp } from "../context";
@@ -199,8 +200,8 @@ export default function LearnView({ request, active }: { request: (NavTarget & {
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2">
             {topic && topic.chat.length === 0 && <Empty>Ask the tutor anything about {topic.name}: “teach me step 1”, “quiz me”.</Empty>}
             {topic?.chat.map((m, i) => (
-              <div key={i} className={`rounded-panel px-3 py-2 text-[0.9rem] whitespace-pre-wrap ${m.role === "you" ? "ml-8 bg-accent/15" : "mr-4 bg-raised"}`}>
-                {m.text}
+              <div key={i} className={`rounded-panel px-3 py-2 text-[0.9rem] ${m.role === "you" ? "ml-8 whitespace-pre-wrap bg-accent/15" : "mr-4 bg-raised"}`}>
+                {m.role === "you" ? m.text : <Markdown text={m.text} />}
               </div>
             ))}
             {thinking && <div className="mr-4 rounded-panel bg-raised px-3 py-2 text-[0.9rem] text-muted">Thinking…</div>}

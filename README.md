@@ -547,6 +547,35 @@ hidden from the tree because the app uses them internally.
 
 ---
 
+### Recording lectures (desktop app)
+
+Click **🎙 Record** on a note's toolbar (or press **Ctrl+Shift+M**) to record from your microphone.
+If no note is open, a new "Recording ⟨date⟩" note is made.
+
+- **Live transcript:** the words appear while you talk, about every 10 seconds, in a **transcript box**
+  below your cursor. You can keep typing anywhere else in the note; only the box itself can't be
+  typed in while recording.
+- **Stop** (the red bar, or Ctrl+Shift+M again) finishes the last words and saves the audio in an
+  `audio/` folder next to the note (about 0.25 MB a minute). It syncs with the vault.
+- **Play from any moment:** click a timestamp like **[12:34]** to play the recording from there.
+  **▶ Play** on the box plays it from the start.
+- **✨ Notes with Claude** on the box: Claude writes organized notes from the transcript (headings,
+  bold key terms, announcements), citing timestamps you can click. You see them side by side first:
+  **Insert below the transcript** (the transcript stays) or **Save as new** note.
+- **Edit** on the box lets you fix the transcript text afterwards.
+- In the note file the transcript is a plain fenced block (```` ```transcript ```` … ```` ``` ````), so it's readable
+  in Obsidian too.
+
+Speech-to-text runs **on your computer** with Whisper: free, and the audio never leaves your
+computer. On an NVIDIA GPU it uses the `large-v3-turbo` model; without one, the smaller `small`
+model on the CPU (change it with `transcribe_model` in the [settings](#settings-file)). The first
+recording downloads the model (about 1.6 GB on a GPU) and takes a minute or two to start. After that
+it loads in about 10 seconds and stays loaded until you close the app.
+
+**Set up once:** with the venv active, run `pip install -e ".[transcribe]"`. If Windows says SelfOrg
+can't use the microphone, turn on Settings → Privacy & security → Microphone → *Let desktop apps
+access your microphone*.
+
 ### Study
 
 Claude turns your notes into three kinds of study material. Select a **note** (or a whole
@@ -871,14 +900,21 @@ What's different from the terminal app:
   - Click a checkbox in the preview to tick it.
   - Deleting a note or folder shows **Undo**.
   - **Organize** shows Claude's version as a rendered page next to yours.
-- **Study:** reviewing a deck shows the card full-size. **Space** shows the answer, **1–4** rate
-  it (with the next due date under each button), and **h** shows the hint.
+- **Study:** the selected deck, cheat sheet or guide is previewed in the right half of the tab, so
+  nothing opens in your browser. **Print** (`p`) opens the print dialog, and **Save as PDF** (`s`) asks
+  where to save. For cheat sheets, print with Margins: None and Scale: 100%. Reviewing a deck shows the
+  card full-size: **Space** shows the answer, **1–4** rate it (with the next due date under each
+  button), and **h** shows the hint.
 - **Learn:** the path, the tutor chat and your files are side by side. Tick steps right in the
   path, and drop files onto **Your files** to add them.
 - **Map:** the same layout as the terminal map, drawn with real lines. Scroll to zoom and drag to
   pan. **3D view** opens the 3D web in your browser, and clicking a node there jumps to it in the app.
 - **Grades:** **Canvas** imports your classes, weights and scores and keeps them in sync (see
   [Grades from Canvas](#grades-from-canvas-desktop-app)).
+- **Recording lectures:** 🎙 Record with a live transcript, see [Recording lectures](#recording-lectures-desktop-app).
+- **Tabs:** the highlight slides to the tab you pick.
+- **Ask and the Learn tutor:** replies are formatted (bold, lists, headings, code, tables) instead of
+  showing `**` and `#` symbols. `[[links]]` in them open the note.
 - **Ask:** citations like **[1]** are links. Click one to open that note at the cited spot.
 - **Notifications and syncing:** while the desktop app is open, it sends the same reminders as the
   terminal app. It also syncs subscribed calendars and Canvas every 30 minutes.
@@ -967,6 +1003,7 @@ weather_refresh_minutes = 30
 notifications = true  # true / false: Windows notifications for events, due tasks, weekly review
 remind_minutes_before = 10  # notify this many minutes before timed events
 task_reminder_time = "08:00"  # 24-hour time for the daily tasks-due summary
+transcribe_model = ""  # speech model for recordings: "" = automatic, or e.g. "small", "medium", "large-v3-turbo"
 ```
 
 | Setting | What it does |

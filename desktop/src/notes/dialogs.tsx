@@ -268,7 +268,7 @@ export function ExportDialog({ path, beforeExport, onClose }: { path: string; be
         </>
       }
     >
-      <Field label="Format">
+      <Field label="Format" group>
         <div role="radiogroup" className="flex flex-col gap-1">
           {Object.entries(formats).map(([k, label]) => (
             <label key={k} className="flex items-center gap-2 text-[0.9rem]">

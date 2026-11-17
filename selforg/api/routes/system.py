@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import asdict, fields
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
@@ -20,6 +20,15 @@ router = APIRouter(tags=["system"])
 @router.get("/health")
 def health(ctx: Context = Depends(get_ctx)) -> dict:
     return {"ok": True, "vault": str(ctx.root), "claude": claude.available()}
+
+
+@router.post("/shutdown")
+def shutdown(request: Request) -> dict:
+    """The desktop app is quitting: stop the server (cleanly, so Claude jobs are stopped too)."""
+    stop = getattr(request.app.state, "shutdown", None)
+    if stop:
+        stop()
+    return {"ok": True}
 
 
 @router.get("/config")

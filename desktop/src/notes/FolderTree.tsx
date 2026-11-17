@@ -17,6 +17,9 @@ interface Props {
   onToggle(path: string): void;
   onOpen(node: TreeNode): void;
   onKeyDown(e: React.KeyboardEvent): void;
+  label?: string; // the tree's accessible name (default "Notes")
+  pickOnDoubleClick?: boolean; // pickers: a click only selects; double-click (or Enter) opens
+  emptyText?: string;
 }
 
 interface Row {
@@ -44,7 +47,7 @@ export function findNode(nodes: TreeNode[], path: string): TreeNode | null {
 }
 
 const FolderTree = forwardRef<TreeHandle, Props>(function FolderTree(
-  { nodes, expanded, selected, current, onSelect, onToggle, onOpen, onKeyDown },
+  { nodes, expanded, selected, current, onSelect, onToggle, onOpen, onKeyDown, label = "Notes", emptyText = "No notes yet. Press n for a new note.", pickOnDoubleClick = false },
   ref,
 ) {
   const list = useRef<HTMLUListElement>(null);
@@ -98,7 +101,7 @@ const FolderTree = forwardRef<TreeHandle, Props>(function FolderTree(
     <ul
       ref={list}
       role="tree"
-      aria-label="Notes"
+      aria-label={label}
       tabIndex={0}
       data-autofocus
       onKeyDown={handleKey}
@@ -119,8 +122,9 @@ const FolderTree = forwardRef<TreeHandle, Props>(function FolderTree(
             onClick={() => {
               onSelect(node.path);
               if (isFolder) onToggle(node.path);
-              else onOpen(node);
+              else if (!pickOnDoubleClick) onOpen(node);
             }}
+            onDoubleClick={pickOnDoubleClick ? () => onOpen(node) : undefined}
             style={{ paddingLeft: `${depth * 0.9 + 0.4}rem` }}
             className={`flex cursor-default items-center gap-1.5 truncate rounded-md py-0.5 pr-2 text-[0.88rem] ${rowCls(node.path === selected)} ${node.path === current ? "font-semibold text-accent" : ""} ${node.type === "file" ? "text-muted" : ""}`}
           >
@@ -129,7 +133,7 @@ const FolderTree = forwardRef<TreeHandle, Props>(function FolderTree(
           </li>
         );
       })}
-      {rows.length === 0 && <li className="px-3 py-6 text-center text-[0.85rem] text-muted">No notes yet. Press n for a new note.</li>}
+      {rows.length === 0 && <li className="px-3 py-6 text-center text-[0.85rem] text-muted">{emptyText}</li>}
     </ul>
   );
 });

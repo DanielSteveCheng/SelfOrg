@@ -41,6 +41,7 @@ export async function launch(files: Record<string, string> = {}, home: Record<st
       SELFORG_VAULT: vault,
       SELFORG_HOME: path.join(tmp, "home"),
       SELFORG_API_ARGS: "--fake-network --no-background",
+      SELFORG_FAKE_MEDIA: "1", // a fake microphone (test tone)
     },
   });
   const page = await app.firstWindow();

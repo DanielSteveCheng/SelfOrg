@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("selforg", {
   showInFolder: (path) => ipcRenderer.invoke("show-in-folder", path),
   pickFiles: (options) => ipcRenderer.invoke("pick-files", options),
   pickFolder: (defaultPath) => ipcRenderer.invoke("pick-folder", defaultPath),
+  printPage: (options) => ipcRenderer.invoke("print-page", options),
   // Dropped files: Electron no longer exposes File.path, so ask for it here.
   pathForFile: (file) => webUtils.getPathForFile(file),
 });

@@ -518,3 +518,22 @@ def test_outside_calendars_and_canvas_items_are_read_only(client, vault):
     assert client.put("/notes/file", json={"path": rel, "text": "x"}).status_code == 400
     assert client.post("/notes/trash", json={"path": "_canvas"}).status_code == 400
     assert imported.read_text(encoding="utf-8") == before
+
+
+def test_study_page_for_in_app_preview(client, vault, monkeypatch):
+    (vault / "bio.md").write_text("cells")
+    monkeypatch.setattr(claude, "ask", lambda *a, **k: ClaudeResult("", structured=DECK))
+    path = finish(client, client.post("/study/generate", json={"kind": "cards", "target": "bio.md"}).json())["result"]["path"]
+    (vault / "study" / "bio - flashcards.html").unlink()  # rebuilt on demand
+    r = client.get("/study/page", params={"path": path})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html") and "Cell?" in r.text
+    assert client.get("/study/page", params={"path": path}, headers={"X-SelfOrg-Token": ""}).status_code == 403
+    assert client.get(f"/study/page?path={path}&t={TOKEN}", headers={"X-SelfOrg-Token": ""}).status_code == 200  # frames use ?t=
+    (vault / "study" / "bio - study guide.md").write_text("# Guide\nSee [[bio]] **now**\n", encoding="utf-8")
+    g = client.get("/study/page", params={"path": "study/bio - study guide.md"}).text
+    assert "<strong>now</strong>" in g and 'href="wiki:bio"' in g
+    # The preview copy fits the window; the print copy is untouched.
+    fitted = client.get("/study/page", params={"path": path, "fit": "true"}).text
+    assert "SelfOrg preview: fit" in fitted and fitted.index("SelfOrg preview: fit") < fitted.lower().rindex("</body>")
+    assert "SelfOrg preview: fit" not in client.get("/study/page", params={"path": path}).text
+    assert client.get("/study/page", params={"path": "bio.md"}).status_code == 400

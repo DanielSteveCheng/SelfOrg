@@ -216,7 +216,18 @@ export function ChoiceDialog({ title, message, choices, onClose }: {
   );
 }
 
-export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+/** A labeled field. group: several controls (radio buttons) -> a fieldset with a legend, so each
+ * control keeps its own name. */
+export function Field({ label, children, hint, group }: { label: string; children: ReactNode; hint?: string; group?: boolean }) {
+  if (group) {
+    return (
+      <fieldset className="mb-3">
+        <legend className="mb-1 text-[0.8rem] text-muted">{label}</legend>
+        {children}
+        {hint && <span className="mt-1 block text-[0.75rem] text-muted">{hint}</span>}
+      </fieldset>
+    );
+  }
   return (
     <label className="mb-3 block">
       <span className="mb-1 block text-[0.8rem] text-muted">{label}</span>

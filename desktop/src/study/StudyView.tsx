@@ -1,11 +1,12 @@
 // The Study tab: everything made from your notes (decks, cheat sheets, guides), and the
 // flashcard review (spaced repetition, core/srs.py). Keys match the TUI.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, desktop, errorText } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, desktop, errorText, pageUrl } from "../api";
 import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { type NavTarget, useApp } from "../context";
-import { flattenTree, type TreeNode } from "../types";
+import FolderTree from "../notes/FolderTree";
+import { folderPaths, pruneTree, type TreeNode } from "../types";
 import { isTyping, keyOf, useOnFocus, handleKeys } from "../util";
 import GenerateDialog, { type GenerateRequest, KIND_LABEL, type StudyKind } from "./GenerateDialog";
 
@@ -35,13 +36,17 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
   const [generate, setGenerate] = useState<GenerateRequest | null>(null);
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState<Item | null>(null);
+  const [pageVersion, setPageVersion] = useState(0); // bumped to reload the preview (rebuild, regenerate)
+  const [printing, setPrinting] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
   const wantPath = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const list = await api.get<Item[]>("/study/items");
       setItems(list);
+      setPageVersion((v) => v + 1);
       if (wantPath.current) {
         const i = list.findIndex((x) => x.path === wantPath.current);
         if (i >= 0) setSel(i);
@@ -67,16 +72,28 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
   const list = items ?? [];
   const item = list[sel];
 
+  // The print copy is the page as-is; the preview copy also scales itself to fit the frame.
+  const page = item ? pageUrl(`/study/page?path=${encodeURIComponent(item.path)}&v=${pageVersion}`) : "";
+  const preview = item ? `${page}&fit=true` : "";
+
   const actions = {
     primary: (it = item) => {
       if (!it) return;
       if (it.kind === "cards") setReview(it);
-      else actions.open(it);
+      else actions.focusPreview();
     },
-    open: (it = item) => {
-      if (!it) return;
-      if (it.kind === "guide") navigate({ kind: "note", path: it.path });
-      else if (it.html_abs) void desktop.openPath(it.html_abs).catch((e) => toast(errorText(e), { kind: "error" }));
+    /** Move focus into the preview (scroll it with the keyboard; click the list to come back). */
+    focusPreview: () => frameRef.current?.focus(),
+    print: async (pdf: boolean) => {
+      if (!item) return;
+      setPrinting(pdf ? "Making the PDF…" : "Opening the print dialog…");
+      try {
+        const r = await desktop.printPage(page, pdf, item.title);
+        if (r.error) toast(r.error, { kind: "error", title: pdf ? "Couldn't save the PDF" : "Couldn't print" });
+        else if (r.file) toast(`Saved ${r.file}`, { kind: "success", action: { label: "Show", run: () => desktop.showInFolder(r.file!) } });
+      } finally {
+        setPrinting("");
+      }
     },
     edit: (it = item) => {
       if (!it) return;
@@ -87,6 +104,7 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
       if (!it || it.kind === "guide") return;
       try {
         await api.post("/study/rebuild", { path: it.path });
+        setPageVersion((v) => v + 1);
         toast(`Rebuilt the page for ${it.title}.`, { kind: "success" });
       } catch (err) {
         toast(errorText(err), { kind: "error" });
@@ -109,7 +127,9 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
       ArrowUp: () => setSel((s) => Math.max(s - 1, 0)),
       n: () => setPicking(true),
       Enter: () => actions.primary(),
-      o: () => actions.open(),
+      o: actions.focusPreview,
+      p: () => actions.print(false),
+      s: () => actions.print(true),
       e: () => actions.edit(),
       b: () => actions.rebuild(),
       g: () => actions.regenerate(),
@@ -124,17 +144,16 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
   }
 
   return (
-    <div className="h-full p-3" onKeyDown={onKeyDown}>
+    // The list on the left half, the selected item's page previewed on the right half.
+    <div className="grid h-full grid-cols-2 gap-3 p-3" onKeyDown={onKeyDown}>
       <Panel
         label="Study"
         title="Study"
-        className="h-full"
         toolbar={
           <Toolbar
             items={[
               ["＋ New", () => setPicking(true), "Make a study guide, flashcards or a cheat sheet (n)"],
-              ["Review", () => actions.primary(), "Review the selected deck (Enter)"],
-              ["Open", () => actions.open(), "Decks and sheets open in your browser; guides in Notes (o)"],
+              ["Review", () => (item?.kind === "cards" ? setReview(item) : toast("Pick a flashcard deck to review.", { kind: "warning" })), "Review the selected deck (Enter)"],
               ["Edit", () => actions.edit(), "Edit a cheat sheet's or guide's text in Notes (e)"],
               ["Rebuild", () => void actions.rebuild(), "Rebuild the page after editing a sheet's text (b)"],
               ["Regenerate", () => actions.regenerate(), "Make it again from the same notes, same settings (g)"],
@@ -154,11 +173,10 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
               aria-selected={i === sel}
               onClick={() => setSel(i)}
               onDoubleClick={() => actions.primary(it)}
-              className={`grid cursor-default grid-cols-[1.5rem_minmax(0,2fr)_minmax(0,2fr)_9rem] items-center gap-3 rounded-md px-3 py-2 text-[0.9rem] ${rowCls(i === sel)}`}
+              className={`grid cursor-default grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-3 py-2 text-[0.9rem] ${rowCls(i === sel)}`}
             >
-              <span className={ICON_CLS[it.kind]}>{ICON[it.kind]}</span>
+              <span className={`row-span-2 ${ICON_CLS[it.kind]}`}>{ICON[it.kind]}</span>
               <span className="truncate font-medium" title={it.title}>{it.title}</span>
-              <span className="truncate text-muted" title={it.source}>{it.source || KIND_LABEL[it.kind]}</span>
               <span className="text-right text-[0.8rem]">
                 {it.kind === "cards" ? (
                   <>
@@ -169,9 +187,40 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
                   <span className="text-muted">{it.kind === "sheet" ? `${it.extra.format ?? ""} · ${it.extra.sides ?? 2}-sided` : "guide"}</span>
                 )}
               </span>
+              <span className="col-span-2 truncate text-[0.8rem] text-muted" title={it.source}>{it.source || KIND_LABEL[it.kind]}</span>
             </div>
           ))}
         </div>
+      </Panel>
+
+      <Panel
+        label="Preview"
+        title={item ? item.title : "Preview"}
+        right={item && (
+          <Toolbar
+            items={[
+              ...(item.kind === "cards" ? [["Review", () => setReview(item), "Review this deck with spaced repetition (Enter)"] as [string, () => void, string]] : []),
+              ["Print", () => void actions.print(false), "Print it (p): for sheets choose Margins None, Scale 100%, two-sided"],
+              ["Save as PDF", () => void actions.print(true), "Save it as a PDF file (s)"],
+            ]}
+          />
+        )}
+        bodyClass="relative"
+      >
+        {printing && <div className="absolute top-2 right-3 z-10 rounded bg-raised px-2 py-1 text-[0.8rem] text-muted">{printing}</div>}
+        {item ? (
+          <iframe
+            key={item.path}
+            ref={frameRef}
+            title="Study page preview"
+            src={preview}
+            // Its own origin (the local API), so the page's scripts can't reach the app.
+            sandbox="allow-scripts allow-same-origin allow-popups allow-modals"
+            className="absolute inset-0 h-full w-full rounded-b-panel bg-white"
+          />
+        ) : (
+          <Empty>Pick something on the left to see it here.</Empty>
+        )}
       </Panel>
 
       {picking && <NewDialog onPick={(r) => { setPicking(false); setGenerate(r); }} onClose={() => setPicking(false)} />}
@@ -181,6 +230,7 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
           onStarted={(m) => toast(m, { timeout: 8000 })}
           onDone={(r) => {
             wantPath.current = r.path;
+            setPageVersion((v) => v + 1);
             void load();
             toast(`Made ${KIND_LABEL[r.kind]}: ${r.path}`, { kind: "success" });
           }}
@@ -203,16 +253,21 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
 /** + New: pick what to make and from which note or folder. */
 function NewDialog({ onPick, onClose }: { onPick(r: GenerateRequest): void; onClose(): void }) {
   const [kind, setKind] = useState<StudyKind>("cards");
-  const [sources, setSources] = useState<{ path: string; folder: boolean }[]>([]);
+  const [tree, setTree] = useState<TreeNode[]>([]);
   const [filter, setFilter] = useState("");
-  const [source, setSource] = useState("");
+  const [source, setSource] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    void api.get<TreeNode[]>("/notes/tree").then((tree) =>
-      setSources(flattenTree(tree, (n) => n.name === "study").map((n) => ({ path: n.path, folder: n.type === "folder" }))));
+    void api.get<TreeNode[]>("/notes/tree").then(setTree);
   }, []);
 
-  const shown = sources.filter((s) => s.path.toLowerCase().includes(filter.toLowerCase())).slice(0, 200);
+  // The same tree as the Notes tab: folders and notes, without the generated study/ folders.
+  // Filtering keeps matches and the folders above them, all opened.
+  const shown = useMemo(() => pruneTree(tree, filter, (n) => n.name === "study"), [tree, filter]);
+  const open = useMemo(() => (filter.trim() ? new Set(folderPaths(shown)) : expanded), [filter, shown, expanded]);
+  const pick = (path = source) => path && onPick({ kind, target: path });
+
   return (
     <Dialog
       title="Make something new"
@@ -220,12 +275,13 @@ function NewDialog({ onPick, onClose }: { onPick(r: GenerateRequest): void; onCl
       width="max-w-xl"
       footer={
         <>
-          <Button variant="primary" disabled={!source} onClick={() => onPick({ kind, target: source })}>Next</Button>
+          <Button variant="primary" disabled={!source} onClick={() => pick()}>Next</Button>
           <Button onClick={onClose}>Cancel</Button>
+          <span className="ml-auto text-[0.75rem] text-muted">←/→ close / open a folder · Enter picks</span>
         </>
       }
     >
-      <Field label="What">
+      <Field label="What" group>
         <div role="radiogroup" className="flex gap-4 text-[0.9rem]">
           {(["cards", "sheet", "guide"] as StudyKind[]).map((k) => (
             <label key={k} className="flex items-center gap-1.5">
@@ -235,22 +291,35 @@ function NewDialog({ onPick, onClose }: { onPick(r: GenerateRequest): void; onCl
         </div>
       </Field>
       <Field label="From (a note, or a folder to use every note in it)">
-        <input className={inputCls} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter…" data-autofocus />
+        <input
+          className={inputCls}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => e.key === "ArrowDown" && (e.preventDefault(), document.getElementById("source-tree")?.querySelector("ul")?.focus())}
+          placeholder="Filter by name…"
+          data-autofocus
+        />
       </Field>
-      <ul role="listbox" aria-label="Sources" className="max-h-[40vh] overflow-y-auto rounded-md border border-line">
-        {shown.map((s) => (
-          <li
-            key={s.path}
-            role="option"
-            aria-selected={s.path === source}
-            onClick={() => setSource(s.path)}
-            onDoubleClick={() => onPick({ kind, target: s.path })}
-            className={`cursor-default px-3 py-1 text-[0.85rem] ${s.path === source ? "bg-raised text-accent" : "hover:bg-raised/50"}`}
-          >
-            {s.folder ? "📁 " : ""}{s.path}
-          </li>
-        ))}
-      </ul>
+      <div id="source-tree" className="h-[40vh] rounded-md border border-line">
+        <FolderTree
+          nodes={shown}
+          expanded={open}
+          selected={source}
+          current={null}
+          label="Sources"
+          pickOnDoubleClick
+          emptyText={filter ? "Nothing matches." : "No notes yet."}
+          onSelect={setSource}
+          onToggle={(p) => setExpanded((s) => {
+            const next = new Set(s);
+            if (next.has(p)) next.delete(p);
+            else next.add(p);
+            return next;
+          })}
+          onOpen={(n) => pick(n.path)} // Enter or double-click picks a note or a whole folder
+          onKeyDown={() => {}}
+        />
+      </div>
     </Dialog>
   );
 }

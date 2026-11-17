@@ -143,3 +143,22 @@ export function flattenTree(nodes: TreeNode[], skipFolder: (n: TreeNode) => bool
   walk(nodes);
   return out;
 }
+
+/** The tree with only folders and notes (minus skipped folders), and, with a query, only items
+ * whose name matches plus the folders above them. Keeps the tree shape for pickers. */
+export function pruneTree(nodes: TreeNode[], query = "", skipFolder: (n: TreeNode) => boolean = () => false): TreeNode[] {
+  const q = query.trim().toLowerCase();
+  const out: TreeNode[] = [];
+  for (const n of nodes) {
+    if (n.type === "folder") {
+      if (skipFolder(n)) continue;
+      const children = pruneTree(n.children ?? [], q && n.name.toLowerCase().includes(q) ? "" : q, skipFolder);
+      if (!q || children.length || n.name.toLowerCase().includes(q)) out.push({ ...n, children });
+    } else if (n.type === "note" && (!q || n.name.toLowerCase().includes(q))) out.push(n);
+  }
+  return out;
+}
+
+/** Paths of every folder in a tree (to expand them all, e.g. while filtering). */
+export const folderPaths = (nodes: TreeNode[]): string[] =>
+  nodes.flatMap((n) => (n.type === "folder" ? [n.path, ...folderPaths(n.children ?? [])] : []));

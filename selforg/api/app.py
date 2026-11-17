@@ -10,16 +10,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from selforg.api.context import Context, require_token
-from selforg.api.routes import calendar, insights, learn, notes, study, system, tasks, today
+from selforg.api.routes import calendar, insights, learn, notes, study, system, tasks, today, transcribe as transcribe_routes
 from selforg.config import Config
-from selforg.core import calendar_sync, canvas, claude, events, export, grades, materials, syllabus, vault
+from selforg.core import calendar_sync, canvas, claude, events, export, grades, materials, syllabus, transcribe, vault
 from selforg.core import learn as learn_core
 from selforg.core import study as study_core
 
 # Errors core raises for bad input or a failed outside service -> 400 with the message.
 USER_ERRORS = (vault.VaultError, events.EventError, grades.GradeError, study_core.StudyError,
                learn_core.LearnError, canvas.CanvasError, claude.ClaudeError, calendar_sync.SyncError,
-               materials.MaterialError, export.ExportError, syllabus.SyllabusError, ValueError)
+               materials.MaterialError, export.ExportError, syllabus.SyllabusError, transcribe.TranscribeError,
+               ValueError)
 
 # The renderer's origins: Vite's dev server, and file:// ("null") / app:// once packaged.
 ALLOWED_ORIGINS = r"^(null|app://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$"
@@ -59,6 +60,6 @@ def create_app(config: Config, token: str | None = None, *, background: bool = F
         app.add_exception_handler(error, user_error)
     app.add_exception_handler(OSError, os_error)
 
-    for module in (system, tasks, calendar, today, notes, study, learn, insights):
+    for module in (system, tasks, calendar, today, notes, study, learn, insights, transcribe_routes):
         app.include_router(module.router)
     return app

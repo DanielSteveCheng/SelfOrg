@@ -7,11 +7,12 @@ from datetime import datetime
 
 from PIL import Image
 
-from selforg.core import canvas, claude, radar, stocks, weather
+from selforg.core import canvas, claude, radar, stocks, transcribe, weather
 
 
 def install() -> None:
     install_claude()
+    install_transcriber()
     canvas.fetch_json = fake_canvas
     weather.get_weather = lambda location, unit="fahrenheit": weather.Weather(
         place="Testville", temp=61, feels_like=60, code=2, high=66, low=48, rain_chance=10, unit="F",
@@ -49,3 +50,27 @@ def fake_canvas(url: str, token: str):
         return [{"id": 42, "name": "Data Structures", "course_code": "CS 201", "apply_assignment_group_weights": True,
                  "enrollments": [{"type": "student", "computed_current_score": 87.2, "computed_current_grade": "B+"}]}], None
     return [], None  # planner items
+
+
+class FakeTranscriber:
+    """Says what it heard: one line per piece, with the piece's length (no model, instant)."""
+    device, name = "fake", "fake"
+
+    def transcribe(self, audio, offset: float = 0.0, prompt: str = ""):
+        seconds = len(audio) / transcribe.SAMPLE_RATE
+        return [transcribe.Segment(offset, offset + seconds, f"Heard {seconds:.0f} seconds of audio.")]
+
+
+def install_transcriber() -> None:
+    transcribe.available = lambda: True
+    transcribe.load_model = lambda model_name="": _set_fake()
+    transcribe.loaded = lambda: _fake
+
+
+_fake = None
+
+
+def _set_fake():
+    global _fake
+    _fake = FakeTranscriber()
+    return _fake

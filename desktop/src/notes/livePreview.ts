@@ -10,9 +10,25 @@ import type { SyntaxNode } from "@lezer/common";
 export interface PreviewHandlers {
   openWiki(target: string): void;
   openUrl(url: string): void;
+  /** Play a transcript block's recording from this second (audio: relative to the note's folder). */
+  playAt(audio: string, seconds: number): void;
+  /** Claude: notes from this transcript block. */
+  cleanup(blockId: string): void;
 }
 
 const setFocus = StateEffect.define<boolean>();
+/** Which transcript block is recording now (shown with a live badge), or null. */
+export const setRecording = StateEffect.define<string | null>();
+
+const TIME_RE = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g;
+const seconds = (h: string | undefined, m: string, s: string) => (h ? Number(h) * 3600 : 0) + Number(m) * 60 + Number(s);
+const ATTR_RE = /(\w+)=(?:"([^"]*)"|(\S+))/g;
+
+function blockAttrs(header: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of header.matchAll(ATTR_RE)) out[m[1]] = m[2] ?? m[3];
+  return out;
+}
 
 // Same rules as core/vault.py find_tags: not after a word char, '#', '&', '/' or '='.
 const TAG_RE = /(?<![\w#&/=])#([A-Za-z][\w/-]*)/g;
@@ -50,6 +66,95 @@ class CheckboxWidget extends WidgetType {
       e.preventDefault(); // tick without moving the cursor onto the line
       view.dispatch({ changes: { from: this.pos + 1, to: this.pos + 2, insert: this.checked ? " " : "x" } });
     });
+    return box;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** A transcript block: a box with a header (date, length, Play, Notes) and timestamped lines. */
+class TranscriptWidget extends WidgetType {
+  constructor(readonly source: string, readonly recording: boolean, readonly handlers: PreviewHandlers) {
+    super();
+  }
+  eq(other: TranscriptWidget) {
+    return other.source === this.source && other.recording === this.recording;
+  }
+  toDOM(view: EditorView) {
+    const [header, ...rest] = this.source.split("\n");
+    const lines = rest.filter((l) => !l.startsWith("```"));
+    const { id = "", audio = "" } = blockAttrs(header);
+    const box = document.createElement("div");
+    box.className = "cm-lp-transcript";
+    box.dataset.block = id;
+
+    const head = document.createElement("div");
+    head.className = "cm-lp-transcript-head";
+    const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(id);
+    const when = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+    const last = [...(lines.at(-1) ?? "").matchAll(TIME_RE)][0];
+    const title = document.createElement("span");
+    title.textContent = `🎙 Transcript${when ? ` · ${when}` : ""}${last ? ` · ${last[0].slice(1, -1)}` : ""}`;
+    head.appendChild(title);
+    if (this.recording) {
+      const live = document.createElement("span");
+      live.className = "cm-lp-transcript-live";
+      live.textContent = "● Recording";
+      head.appendChild(live);
+    }
+    const button = (label: string, tip: string, run: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.title = tip;
+      b.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        run();
+      });
+      head.appendChild(b);
+    };
+    if (audio) button("▶ Play", "Play the recording from the start", () => this.handlers.playAt(audio, 0));
+    if (!this.recording && lines.length) {
+      button("✨ Notes with Claude", "Claude writes organized notes from this transcript", () => this.handlers.cleanup(id));
+      button("Edit", "Edit the transcript text", () => {
+        const pos = view.posAtDOM(box);
+        const line = view.state.doc.lineAt(pos);
+        const target = line.number < view.state.doc.lines ? view.state.doc.line(line.number + 1).from : line.from;
+        view.dispatch({ selection: { anchor: target } });
+        view.focus();
+      });
+    }
+    box.appendChild(head);
+
+    const body = document.createElement("div");
+    body.className = "cm-lp-transcript-body";
+    for (const line of lines) {
+      const row = document.createElement("div");
+      const t = /^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s?(.*)$/.exec(line);
+      if (t && audio) {
+        const at = seconds(t[1], t[2], t[3]);
+        const time = document.createElement("button");
+        time.type = "button";
+        time.className = "cm-lp-time";
+        time.textContent = line.slice(0, line.indexOf("]") + 1);
+        time.title = "Play from here";
+        time.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          this.handlers.playAt(audio, at);
+        });
+        row.appendChild(time);
+        row.append(" " + t[4]);
+      } else row.textContent = line;
+      body.appendChild(row);
+    }
+    if (!lines.length) {
+      const empty = document.createElement("div");
+      empty.className = "cm-lp-transcript-empty";
+      empty.textContent = this.recording ? "Listening… the first lines appear after about 10 seconds." : "(empty)";
+      body.appendChild(empty);
+    }
+    box.appendChild(body);
     return box;
   }
   ignoreEvent() {
@@ -119,7 +224,7 @@ function activeLines(state: EditorState, focused: boolean): Set<number> {
   return lines;
 }
 
-function build(state: EditorState, focused: boolean): DecorationSet {
+function build(state: EditorState, focused: boolean, recording: string | null = null, handlers?: PreviewHandlers): DecorationSet {
   const tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state);
   const active = activeLines(state, focused);
   const doc = state.doc;
@@ -130,6 +235,7 @@ function build(state: EditorState, focused: boolean): DecorationSet {
   };
   const codeLines = new Set<number>(); // inside fenced code: no tags / wikilinks there
   let firstHeading = true;
+  const blocks: { line: number; audio: string }[] = []; // transcript blocks, for [mm:ss] elsewhere
 
   tree.iterate({
     enter(ref) {
@@ -137,6 +243,20 @@ function build(state: EditorState, focused: boolean): DecorationSet {
       const name = node.name;
       if (name === "FencedCode" || name === "CodeBlock") {
         for (let n = doc.lineAt(node.from).number; n <= doc.lineAt(node.to).number; n++) codeLines.add(n);
+        const first = doc.lineAt(node.from);
+        if (name === "FencedCode" && first.text.startsWith("```transcript") && handlers) {
+          const { id = "", audio = "" } = blockAttrs(first.text);
+          blocks.push({ line: first.number, audio });
+          // The box, unless you're editing inside it (then it's raw text). While recording it
+          // always shows as the box: typing inside is blocked then anyway.
+          if (id === recording || !isActive(node.from, node.to)) {
+            const from = first.from, to = doc.lineAt(node.to).to;
+            out.push(Decoration.replace({
+              widget: new TranscriptWidget(doc.sliceString(from, to), id === recording, handlers), block: true,
+            }).range(from, to));
+          }
+          return false;
+        }
         out.push(...lineClasses(state, node.from, node.to, "cm-lp-codeblock"));
         return false; // code blocks always stay raw
       }
@@ -240,6 +360,18 @@ function build(state: EditorState, focused: boolean): DecorationSet {
       }
       out.push(Decoration.mark({ class: "cm-lp-wiki", attributes: { "data-wiki": target, title: `Open ${target}` } }).range(lineActive ? from : shownFrom, lineActive ? to : shownTo));
     }
+    // [12:34] outside a transcript box (e.g. in Claude's notes): plays the closest box above it.
+    if (blocks.length) {
+      const owner = [...blocks].reverse().find((b) => b.line < n) ?? blocks[0];
+      for (const m of text.matchAll(TIME_RE)) {
+        const from = line.from + m.index!;
+        if (owner.audio && !inCode(tree, from)) {
+          out.push(Decoration.mark({ class: "cm-lp-time", attributes: {
+            "data-seek": String(seconds(m[1], m[2], m[3])), "data-audio": owner.audio, title: "Play from here" } })
+            .range(from, from + m[0].length));
+        }
+      }
+    }
     for (const m of text.matchAll(TAG_RE)) {
       const from = line.from + m.index!;
       if (/^#{1,6}\s/.test(text) && m.index === 0) continue;
@@ -277,33 +409,47 @@ function lineClasses(state: EditorState, from: number, to: number, cls: string):
 
 interface PreviewState {
   focused: boolean;
+  recording: string | null;
   active: string; // the raw (being edited) lines, e.g. "4,5": moving within them changes nothing
   decorations: DecorationSet;
 }
 
 const activeKey = (state: EditorState, focused: boolean) => [...activeLines(state, focused)].join(",");
 
-const previewField = StateField.define<PreviewState>({
-  create: (state) => ({ focused: false, active: "", decorations: build(state, false) }),
+function previewField(handlers: PreviewHandlers) {
+  return StateField.define<PreviewState>({
+  create: (state) => ({ focused: false, recording: null, active: "", decorations: build(state, false, null, handlers) }),
   update(value, tr) {
-    let focused = value.focused;
-    for (const e of tr.effects) if (e.is(setFocus)) focused = e.value;
+    let { focused, recording } = value;
+    for (const e of tr.effects) {
+      if (e.is(setFocus)) focused = e.value;
+      if (e.is(setRecording)) recording = e.value;
+    }
     const active = activeKey(tr.state, focused);
     // Rebuild only when the text changes or the cursor moves to other lines (not on every
     // arrow key within a line), which keeps long notes fast.
-    if (!tr.docChanged && !tr.reconfigured && active === value.active) return value.focused === focused ? value : { ...value, focused };
-    return { focused, active, decorations: build(tr.state, focused) };
+    if (!tr.docChanged && !tr.reconfigured && active === value.active && recording === value.recording) {
+      return value.focused === focused ? value : { ...value, focused };
+    }
+    return { focused, recording, active, decorations: build(tr.state, focused, recording, handlers) };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
-});
+  });
+}
 
 /** The live preview extension. Clicking a link opens it (the cursor doesn't move there). */
 export function livePreview(handlers: PreviewHandlers): Extension {
   return [
-    previewField,
+    previewField(handlers),
     EditorView.focusChangeEffect.of((_state, focusing) => setFocus.of(focusing)),
     EditorView.domEventHandlers({
       mousedown(e) {
+        const time = (e.target as HTMLElement).closest<HTMLElement>("[data-seek]");
+        if (time && e.button === 0) {
+          e.preventDefault();
+          handlers.playAt(time.dataset.audio!, Number(time.dataset.seek));
+          return true;
+        }
         const el = (e.target as HTMLElement).closest<HTMLElement>("[data-wiki], [data-href]");
         if (!el || e.button !== 0) return false;
         // Links on raw (edited) lines are text you're editing; only preview links open.

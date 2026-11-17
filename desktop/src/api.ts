@@ -9,6 +9,7 @@ interface Bridge {
   showInFolder(path: string): Promise<void>;
   pickFiles(options?: { multiple?: boolean; filters?: { name: string; extensions: string[] }[] }): Promise<string[]>;
   pickFolder(defaultPath?: string): Promise<string | null>;
+  printPage(options: { url: string; pdf?: boolean; name?: string }): Promise<{ file?: string; printed?: boolean; canceled?: boolean; error?: string }>;
   pathForFile(file: File): string;
 }
 
@@ -65,11 +66,36 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
   return res.json() as Promise<T>;
 }
 
+/** POST raw bytes (audio) and get JSON back. */
+async function postBytes<T>(path: string, data: ArrayBuffer | Blob): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(base + path, {
+      method: "POST",
+      headers: { "X-SelfOrg-Token": token, "Content-Type": "application/octet-stream" },
+      body: data,
+    });
+  } catch {
+    throw new ApiError(0, "Can't reach the SelfOrg engine. Restart the app.");
+  }
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, String(detail));
+  }
+  return res.json() as Promise<T>;
+}
+
 export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
   put: <T>(path: string, body: unknown, keepalive = false) => request<T>("PUT", path, body, keepalive),
   del: <T>(path: string) => request<T>("DELETE", path),
+  postBytes,
 };
 
 /** An image (or other file) from the API as an object URL (the token stays in a header). */
@@ -77,6 +103,12 @@ export async function blobUrl(path: string): Promise<{ url: string; headers: Hea
   const res = await fetch(base + path, { headers: { "X-SelfOrg-Token": token } });
   if (!res.ok) throw new ApiError(res.status, res.statusText);
   return { url: URL.createObjectURL(await res.blob()), headers: res.headers };
+}
+
+/** A page served by the API, for an <iframe> or printing. Frames can't send headers, so the
+ * token goes in the URL; the server only listens on this computer. */
+export function pageUrl(path: string): string {
+  return `${base}${path}${path.includes("?") ? "&" : "?"}t=${encodeURIComponent(token)}`;
 }
 
 /** Wait for a background job (Claude, syncs) and return its result, or throw its error. */
@@ -109,6 +141,11 @@ export const desktop = {
   },
   async pickFiles(options?: { multiple?: boolean; filters?: { name: string; extensions: string[] }[] }): Promise<string[]> {
     return window.selforg ? window.selforg.pickFiles(options) : [];
+  },
+  /** Print (system dialog) or save as PDF (asks where), inside the app. */
+  async printPage(url: string, pdf = false, name = "") {
+    if (!window.selforg) return { error: "Printing needs the desktop app" };
+    return window.selforg.printPage({ url, pdf, name });
   },
   showInFolder(path: string) {
     if (window.selforg) void window.selforg.showInFolder(path);

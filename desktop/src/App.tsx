@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errorText, initApi } from "./api";
 import { Button } from "./components/ui";
 import { AppContext, type AppInfo, type NavTarget } from "./context";
@@ -121,22 +121,7 @@ export default function App() {
       <div className="flex h-full flex-col">
         <nav className="flex items-center gap-1 border-b border-line bg-panel px-3 py-1.5" aria-label="Tabs">
           <span className="mr-3 font-semibold tracking-wide">SelfOrg</span>
-          <div role="tablist" className="flex gap-0.5">
-            {TABS.map((t, i) => (
-              <button
-                key={t.id}
-                role="tab"
-                aria-selected={tab === t.id}
-                title={`${t.label} (${i + 1})`}
-                onClick={() => showTab(t.id)}
-                className={`rounded-md px-3 py-1 text-[0.9rem] ${
-                  tab === t.id ? "bg-accent text-on-accent" : "text-muted hover:bg-raised hover:text-fg"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <TabBar tab={tab} onPick={showTab} />
           <div className="ml-auto flex items-center gap-1">
             <span className="mr-2 max-w-80 truncate text-[0.75rem] text-muted" title={info.config.vault}>
               {info.config.vault}
@@ -186,5 +171,60 @@ export default function App() {
         </main>
       </div>
     </AppContext.Provider>
+  );
+}
+
+/** The tab buttons, with one highlight that slides (with a little overshoot) to the active tab. */
+function TabBar({ tab, onPick }: { tab: TabId; onPick(id: TabId): void }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  const [animate, setAnimate] = useState(false); // not on first paint (it would slide in from 0)
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = bar.current?.querySelector<HTMLElement>(`[data-tab="${tab}"]`);
+      if (el) setPill({ x: el.offsetLeft, w: el.offsetWidth });
+    };
+    measure();
+    // Re-measure when the text size changes (A− / A+) or fonts finish loading.
+    const ro = new ResizeObserver(measure);
+    if (bar.current) ro.observe(bar.current);
+    return () => ro.disconnect();
+  }, [tab]);
+
+  useEffect(() => {
+    if (pill && !animate) requestAnimationFrame(() => setAnimate(true));
+  }, [pill, animate]);
+
+  return (
+    <div ref={bar} role="tablist" className="relative flex gap-0.5">
+      {pill && (
+        <span
+          aria-hidden
+          className="absolute top-0 bottom-0 left-0 rounded-md bg-accent"
+          style={{
+            width: pill.w,
+            transform: `translateX(${pill.x}px)`,
+            // easeOutBack: fast start, slight overshoot, settles: reads as momentum
+            transition: animate && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "transform 380ms cubic-bezier(0.34, 1.4, 0.64, 1), width 380ms cubic-bezier(0.34, 1.4, 0.64, 1)" : "none",
+          }}
+        />
+      )}
+      {TABS.map((t, i) => (
+        <button
+          key={t.id}
+          data-tab={t.id}
+          role="tab"
+          aria-selected={tab === t.id}
+          title={`${t.label} (${i + 1})`}
+          onClick={() => onPick(t.id)}
+          className={`relative z-10 rounded-md px-3 py-1 text-[0.9rem] transition-colors duration-300 ${
+            tab === t.id ? "text-on-accent" : "text-muted hover:bg-raised/60 hover:text-fg"
+          }`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
   );
 }

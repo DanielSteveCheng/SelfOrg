@@ -34,6 +34,7 @@ class Config:
     notifications: bool = True  # desktop notifications for events, due tasks and the weekly review
     remind_minutes_before: int = 10  # how long before a timed event to notify
     task_reminder_time: str = "08:00"  # when to send the daily "due today" summary
+    transcribe_model: str = ""  # Whisper model for recordings; empty = automatic (GPU: large-v3-turbo, CPU: small)
 
 
 # Comments written next to each setting in a new config file.
@@ -45,6 +46,7 @@ _COMMENTS = {
     "notifications": "true / false: Windows notifications for events, due tasks, weekly review",
     "remind_minutes_before": "notify this many minutes before timed events",
     "task_reminder_time": "24-hour time for the daily tasks-due summary",
+    "transcribe_model": 'speech model for recordings: "" = automatic, or e.g. "small", "medium", "large-v3-turbo"',
 }
 
 
