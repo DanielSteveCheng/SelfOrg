@@ -6,7 +6,7 @@ import { api } from "../api";
 import { Toolbar } from "../components/ui";
 import { useApp } from "../context";
 import type { CalendarMode } from "../types";
-import { addDays, addMonths, isTyping, keyOf, todayIso, useInterval } from "../util";
+import { addDays, addMonths, handleKeys, isTyping, todayIso, useInterval } from "../util";
 import CalendarPanel, { type CalendarHandle } from "./CalendarPanel";
 import Greeting from "./Greeting";
 import StocksPanel from "./StocksPanel";
@@ -60,22 +60,16 @@ export default function TodayView({ active }: { active: boolean }) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isTyping(e) || e.defaultPrevented) return;
-    const run = (
-      {
-        "[": actions.prevDay,
-        "]": actions.nextDay,
-        "{": actions.prevMonth,
-        "}": actions.nextMonth,
-        t: actions.goToday,
-        c: actions.newEvent,
-        w: actions.toggleRadar,
-        v: actions.cycleView,
-      } as Record<string, () => void>
-    )[keyOf(e) ?? ""];
-    if (run) {
-      e.preventDefault();
-      run();
-    }
+    handleKeys(e, {
+      "[": actions.prevDay,
+      "]": actions.nextDay,
+      "{": actions.prevMonth,
+      "}": actions.nextMonth,
+      t: actions.goToday,
+      c: actions.newEvent,
+      w: actions.toggleRadar,
+      v: actions.cycleView,
+    });
   };
 
   const unit = mode === "month" ? "month" : mode === "week" ? "week" : "day";

@@ -17,7 +17,7 @@ export interface TaskList {
   tasks: Task[];
 }
 
-export type EventKind = "own" | "feed" | "task" | "canvas";
+type EventKind = "own" | "feed" | "task" | "canvas";
 
 export interface CalEvent {
   day: string;
@@ -119,3 +119,27 @@ export interface Config {
 }
 
 export type CalendarMode = "day" | "week" | "month";
+
+/** The notes folder tree (GET /notes/tree). */
+export interface TreeNode {
+  name: string;
+  path: string;
+  type: "folder" | "note" | "file";
+  children?: TreeNode[];
+}
+
+/** Every folder and note in the tree, depth-first (for pickers: Ask scope, Study sources). */
+export function flattenTree(nodes: TreeNode[], skipFolder: (n: TreeNode) => boolean = () => false): TreeNode[] {
+  const out: TreeNode[] = [];
+  const walk = (ns: TreeNode[]) => {
+    for (const n of ns) {
+      if (n.type === "folder") {
+        if (skipFolder(n)) continue;
+        out.push(n);
+        walk(n.children ?? []);
+      } else if (n.type === "note") out.push(n);
+    }
+  };
+  walk(nodes);
+  return out;
+}

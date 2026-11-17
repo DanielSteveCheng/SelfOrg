@@ -1,0 +1,116 @@
+"""App-wide routes: health, config, per-machine UI state, jobs, the weekly review and
+syllabus import."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, fields
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from selforg.api.context import Context, get_ctx
+from selforg.api.convert import iso
+from selforg.config import CONFIG_PATH, Config
+from selforg.core import claude, state, syllabus, weekly
+
+router = APIRouter(tags=["system"])
+
+
+@router.get("/health")
+def health(ctx: Context = Depends(get_ctx)) -> dict:
+    return {"ok": True, "vault": str(ctx.root), "claude": claude.available()}
+
+
+@router.get("/config")
+def config(ctx: Context = Depends(get_ctx)) -> dict:
+    """This computer's config.toml (read-only: the UI never rewrites it)."""
+    out = {f.name: getattr(ctx.config, f.name) for f in fields(Config)}
+    out["vault"] = str(ctx.config.vault)
+    out["config_path"] = str(CONFIG_PATH)
+    return out
+
+
+# ---- per-machine UI state (~/.selforg/state.json) ---------------------------------------
+# The desktop app keeps its own keys under "desktop.*" (theme, fonts, last tab, ...).
+
+class StateValue(BaseModel):
+    value: object = None
+
+
+@router.get("/state")
+def get_state() -> dict:
+    return state.load_state()
+
+
+@router.put("/state/{key}")
+def put_state(key: str, body: StateValue) -> dict:
+    if not key or len(key) > 100:
+        raise HTTPException(400, "Bad state key")
+    state.save_state(key, body.value)
+    return {key: body.value}
+
+
+# ---- jobs -----------------------------------------------------------------------------
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: str, ctx: Context = Depends(get_ctx)) -> dict:
+    job = ctx.jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404, "No such job")
+    return job.to_json()
+
+
+# ---- weekly review -----------------------------------------------------------------------
+
+@router.post("/weekly-review")
+def weekly_review(ctx: Context = Depends(get_ctx)) -> dict:
+    """Job result: {path, warning}. warning is set when Claude failed and only the numbers were saved."""
+    def work(job):
+        path, warning = weekly.write_review(ctx.root, ctx.model)
+        return {"path": ctx.rel(path), "warning": warning}
+
+    return ctx.jobs.submit("weekly-review", work, "Writing your weekly review").to_json()
+
+
+# ---- syllabus import ---------------------------------------------------------------------
+
+class SyllabusFile(BaseModel):
+    file: str  # absolute path on this computer
+
+
+def _plan_json(plan: syllabus.Plan) -> dict:
+    return {"course": plan.course, "source": str(plan.source), "summary": plan.summary,
+            "term_start": iso(plan.term_start), "term_end": iso(plan.term_end), "skipped": plan.skipped,
+            "items": [asdict(i) for i in plan.items]}
+
+
+@router.post("/syllabus/read")
+def read_syllabus(body: SyllabusFile, ctx: Context = Depends(get_ctx)) -> dict:
+    """Job result: the plan (checkable items). Then POST /syllabus/apply with this job's id."""
+    file = Path(body.file)
+    if not file.is_file():
+        raise HTTPException(400, f"{body.file} isn't a file")
+
+    def work(job):
+        plan = syllabus.read_syllabus(file, ctx.model)
+        job.extra = plan
+        return _plan_json(plan)
+
+    return ctx.jobs.submit("syllabus", work, f"Reading {file.name}").to_json()
+
+
+class SyllabusApply(BaseModel):
+    job_id: str
+    chosen: list[str]  # item keys
+    course: str | None = None
+    folder: str | None = None  # where the summary note goes
+
+
+@router.post("/syllabus/apply")
+def apply_syllabus(body: SyllabusApply, ctx: Context = Depends(get_ctx)) -> dict:
+    job = ctx.jobs.get(body.job_id)
+    if job is None or job.kind != "syllabus" or job.status != "done":
+        raise HTTPException(404, "That syllabus is no longer loaded. Read it again.")
+    with ctx.lock:
+        return syllabus.apply(ctx.root, job.extra, set(body.chosen), body.course, body.folder)

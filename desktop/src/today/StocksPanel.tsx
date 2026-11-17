@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
-import { ChoiceDialog, Empty, inputCls, Panel, Toolbar } from "../components/ui";
+import { ChoiceDialog, Empty, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { useApp } from "../context";
 import type { Quote } from "../types";
-import { isTyping, keyOf, useInterval } from "../util";
+import { isTyping, useInterval, handleKeys } from "../util";
 
 export default function StocksPanel({ active }: { active: boolean }) {
   const toast = useToast();
@@ -78,12 +78,7 @@ export default function StocksPanel({ active }: { active: boolean }) {
       o: actions.open,
       Enter: actions.open,
     };
-    const run = map[keyOf(e) ?? ""];
-    if (run) {
-      e.preventDefault();
-      e.stopPropagation();
-      run();
-    }
+    handleKeys(e, map);
   };
 
   return (
@@ -145,9 +140,7 @@ export default function StocksPanel({ active }: { active: boolean }) {
             aria-selected={i === sel}
             onClick={() => setSel(i)}
             onDoubleClick={actions.open}
-            className={`grid grid-cols-[4.5rem_1fr_5rem_4.5rem_4.5rem] items-center gap-2 rounded-md px-2 py-1 text-[0.85rem] ${
-              i === sel ? "bg-raised ring-1 ring-accent/50" : ""
-            }`}
+            className={`grid grid-cols-[4.5rem_1fr_5rem_4.5rem_4.5rem] items-center gap-2 rounded-md px-2 py-1 text-[0.85rem] ${rowCls(i === sel)}`}
           >
             <span className="font-mono font-semibold" title={q.name}>
               {q.symbol}

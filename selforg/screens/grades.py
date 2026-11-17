@@ -12,6 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Label, ListItem, ListView, Select, Static
 
 from selforg.core import grades
+from selforg.core import canvas_grades
 from selforg.core.grades import Category, Course, GradeError, Score
 from selforg.core.vault import Vault
 from selforg.screens.dialogs import ConfirmDialog
@@ -162,8 +163,16 @@ class GradesView(ToolbarHost, Horizontal):
 
     # ---- data -----------------------------------------------------------------
 
-    def save(self) -> None:
-        grades.save(self.vault.root, self.courses)
+    def save(self) -> bool:
+        """Save, unless the change touches what Canvas owns (classes synced from Canvas are
+        read-only there): then explain, and reload to undo it."""
+        try:
+            canvas_grades.save_checked(self.vault.root, self.courses)
+            return True
+        except GradeError as err:
+            self.app.notify(str(err), title="Read-only", severity="warning", timeout=8)
+            self.call_later(self.reload)
+            return False
 
     async def reload(self, select: str | None = None) -> None:
         self.courses = grades.load(self.vault.root)

@@ -2,7 +2,7 @@
 // (g / c / s) and from the Study tab (Regenerate opens it prefilled). Claude runs in the
 // background; a toast says when it's done.
 import { useEffect, useState } from "react";
-import { api, type ApiError, errorText, waitJob } from "../api";
+import { api, errorText, waitJob } from "../api";
 import { Button, Dialog, Field, inputCls } from "../components/ui";
 import type { Job } from "../types";
 
@@ -45,7 +45,7 @@ export default function GenerateDialog({ request, onStarted, onDone, onError, on
       onStarted(`Claude is making ${label} from ${request.target}… (about 20–60 seconds)`);
       onDone(await waitJob(job, 1000));
     } catch (err) {
-      onError(errorText(err as ApiError));
+      onError(errorText(err));
     }
   };
 

@@ -12,7 +12,7 @@ export interface Theme {
   accent: string; // "" = the mode's default
 }
 
-export const DEFAULT_THEME: Theme = {
+const DEFAULT_THEME: Theme = {
   mode: "dark",
   fontUi: '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif',
   fontMono: '"Cascadia Code", Consolas, ui-monospace, monospace',
@@ -21,7 +21,7 @@ export const DEFAULT_THEME: Theme = {
   accent: "",
 };
 
-export const STATE_KEY = "desktop.theme";
+const STATE_KEY = "desktop.theme";
 
 export function applyTheme(theme: Theme): void {
   const root = document.documentElement;

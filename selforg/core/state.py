@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from selforg.core.files import atomic_write_json
+
 STATE_PATH = Path.home() / ".selforg" / "state.json"
 
 
@@ -24,5 +26,4 @@ def save_state(key: str, value, path: Path | None = None) -> None:
     path = path or STATE_PATH
     state = load_state(path)
     state[key] = value
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    atomic_write_json(path, state)

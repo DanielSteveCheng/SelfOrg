@@ -30,6 +30,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
 from selforg.core.tasks import Task, TaskStore
+from selforg.core.files import atomic_write_json
 
 SETTINGS_PATH = Path.home() / ".selforg" / "canvas.json"
 SNAPSHOT = Path("_canvas") / "items.json"
@@ -70,11 +71,7 @@ def load_settings(path: Path | None = None) -> Settings:
 
 
 def save_settings(settings: Settings, path: Path | None = None) -> None:
-    path = path or SETTINGS_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(asdict(settings), indent=2), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(path or SETTINGS_PATH, asdict(settings))
 
 
 def normalize_url(url: str) -> str:
@@ -245,12 +242,8 @@ def load_snapshot(vault: Path) -> Snapshot:
 
 
 def save_snapshot(vault: Path, snap: Snapshot) -> None:
-    path = vault / SNAPSHOT
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"synced": snap.synced, "items": [asdict(i) for i in snap.items],
-                               "added": snap.added}, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(vault / SNAPSHOT, {"synced": snap.synced, "items": [asdict(i) for i in snap.items],
+                                         "added": snap.added})
 
 
 # ---- sync -------------------------------------------------------------------------

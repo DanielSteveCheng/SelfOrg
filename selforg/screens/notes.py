@@ -15,6 +15,7 @@ from selforg.core.vault import TEXT_EXTS, Vault, VaultError, is_hidden, wikilink
 from selforg.screens.note_editor import NoteEditor
 from selforg.screens.dialogs import ConfirmDialog, PromptDialog, SearchDialog
 from selforg.screens.toolbar import Toolbar, ToolbarHost
+from selforg.core.files import atomic_write
 
 AUTOSAVE_SECONDS = 1.0
 # Plain-letter actions only make sense outside the editor (where letters type text).
@@ -221,10 +222,7 @@ class NotesView(ToolbarHost, Vertical):
             self.app.notify(f"Note changed on another device; their version saved as {copy.name}",
                             severity="warning", timeout=10)
             self.tree.reload()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        atomic_write(path, text)
         self.loaded_text = text
         self.loaded_mtime = path.stat().st_mtime
         self._update_title()

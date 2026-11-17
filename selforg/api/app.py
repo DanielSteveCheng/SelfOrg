@@ -1,0 +1,64 @@
+"""The FastAPI app. create_app() is used by the server (__main__.py) and by tests."""
+
+from __future__ import annotations
+
+import secrets
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from selforg.api.context import Context, require_token
+from selforg.api.routes import calendar, insights, learn, notes, study, system, tasks, today
+from selforg.config import Config
+from selforg.core import calendar_sync, canvas, claude, events, export, grades, materials, syllabus, vault
+from selforg.core import learn as learn_core
+from selforg.core import study as study_core
+
+# Errors core raises for bad input or a failed outside service -> 400 with the message.
+USER_ERRORS = (vault.VaultError, events.EventError, grades.GradeError, study_core.StudyError,
+               learn_core.LearnError, canvas.CanvasError, claude.ClaudeError, calendar_sync.SyncError,
+               materials.MaterialError, export.ExportError, syllabus.SyllabusError, ValueError)
+
+# The renderer's origins: Vite's dev server, and file:// ("null") / app:// once packaged.
+ALLOWED_ORIGINS = r"^(null|app://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$"
+
+
+def create_app(config: Config, token: str | None = None, *, background: bool = False) -> FastAPI:
+    config.vault.mkdir(parents=True, exist_ok=True)
+    ctx = Context(config, vault.Vault(config.vault), token or secrets.token_urlsafe(24))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        loop = None
+        if background:
+            from selforg.api.background import Background
+            loop = Background(ctx)
+            loop.start()
+        yield
+        if loop:
+            loop.stop()
+        claude.stop_all()  # don't leave background Claude jobs running
+        if server := ctx.cache.get("graph3d"):
+            server.stop()
+        ctx.jobs.shutdown()
+
+    app = FastAPI(title="SelfOrg API", lifespan=lifespan, dependencies=[Depends(require_token)])
+    app.state.ctx = ctx
+    app.add_middleware(CORSMiddleware, allow_origin_regex=ALLOWED_ORIGINS, allow_methods=["*"],
+                       allow_headers=["*"], expose_headers=["X-Radar-Time", "X-Radar-Attribution"])
+
+    async def user_error(request: Request, err: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(err)}, status_code=400)
+
+    async def os_error(request: Request, err: Exception) -> JSONResponse:
+        return JSONResponse({"detail": f"File error: {err}"}, status_code=500)
+
+    for error in USER_ERRORS:
+        app.add_exception_handler(error, user_error)
+    app.add_exception_handler(OSError, os_error)
+
+    for module in (system, tasks, calendar, today, notes, study, learn, insights):
+        app.include_router(module.router)
+    return app

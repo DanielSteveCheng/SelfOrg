@@ -20,7 +20,7 @@ from selforg.screens.calendar_panel import CalendarPanel, shift_month
 from selforg.screens.greeting import GreetingHeader
 from selforg.screens.messages import DayChanged, TasksChanged
 from selforg.screens.stocks_panel import StocksPanel
-from selforg.screens.task_panel import CheckBox, TaskPanel, TaskRow  # noqa: F401 (re-export)
+from selforg.screens.task_panel import TaskPanel  # noqa: F401 (re-export)
 
 
 class TodayView(Horizontal):

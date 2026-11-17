@@ -33,6 +33,8 @@ from dataclasses import dataclass, field, replace
 from datetime import date, time
 from pathlib import Path
 
+from selforg.core.files import atomic_write
+
 _SEP = " | "
 _LINE_RE = re.compile(r"^\s*- (\d{4}-\d{2}-\d{2}) \| (.*)$")
 _TIME_RANGE_RE = re.compile(r"^(\d{1,2}:\d{2})(?:-(\d{1,2}:\d{2}))?$")
@@ -219,15 +221,13 @@ def parse_line(line: str) -> Event | None:
 def _read(path: Path) -> list[Event]:
     if not path.exists():
         return []
-    return [e for line in path.read_text(encoding="utf-8").splitlines() if (e := parse_line(line))]
+    # errors="replace": one bad byte (a hand-edited or damaged file) mustn't hide the whole calendar
+    return [e for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if (e := parse_line(line))]
 
 
 def _write(path: Path, heading: str, events: list[Event]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     body = "".join(e.to_line() + "\n" for e in sorted(events, key=lambda e: e.sort_key))
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(f"# {heading}\n\n{body}", encoding="utf-8")
-    tmp.replace(path)
+    atomic_write(path, f"# {heading}\n\n{body}")
 
 
 class CalendarStore:

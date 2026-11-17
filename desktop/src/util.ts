@@ -7,7 +7,7 @@ export function isoOf(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export function parseIso(s: string): Date {
+function parseIso(s: string): Date {
   const [y, m, d] = s.slice(0, 10).split("-").map(Number);
   return new Date(y, m - 1, d);
 }
@@ -53,6 +53,17 @@ export function keyOf(e: KeyboardEvent | React.KeyboardEvent): string | null {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const shifted = e.shiftKey && e.key.length > 1 ? "shift+" : "";
   return shifted + (k === " " ? "space" : k);
+}
+
+/** Run the action bound to this key, if any (and stop the key there). Returns whether it ran.
+ * Every panel's key bindings go through here, so they behave the same everywhere. */
+export function handleKeys(e: React.KeyboardEvent, map: Record<string, () => unknown>): boolean {
+  const run = map[keyOf(e) ?? ""];
+  if (!run) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  void run();
+  return true;
 }
 
 /** Run fn every ms (0 = never), always with the latest fn. */

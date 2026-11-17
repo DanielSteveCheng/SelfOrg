@@ -1,13 +1,8 @@
 // The notes folder tree. ↑/↓ move, ←/→ collapse/expand, Enter opens. Plain-letter keys
 // (n, f, r, x, t, /, #, g, c, s) are handled by NotesView, which owns the actions.
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
-
-export interface TreeNode {
-  name: string;
-  path: string;
-  type: "folder" | "note" | "file";
-  children?: TreeNode[];
-}
+import { rowCls } from "../components/ui";
+import type { TreeNode } from "../types";
 
 export interface TreeHandle {
   focus(): void;
@@ -127,9 +122,7 @@ const FolderTree = forwardRef<TreeHandle, Props>(function FolderTree(
               else onOpen(node);
             }}
             style={{ paddingLeft: `${depth * 0.9 + 0.4}rem` }}
-            className={`flex cursor-default items-center gap-1.5 truncate rounded-md py-0.5 pr-2 text-[0.88rem] ${
-              node.path === selected ? "bg-raised ring-1 ring-accent/50" : "hover:bg-raised/60"
-            } ${node.path === current ? "font-semibold text-accent" : ""} ${node.type === "file" ? "text-muted" : ""}`}
+            className={`flex cursor-default items-center gap-1.5 truncate rounded-md py-0.5 pr-2 text-[0.88rem] ${rowCls(node.path === selected)} ${node.path === current ? "font-semibold text-accent" : ""} ${node.type === "file" ? "text-muted" : ""}`}
           >
             <span className="w-3 shrink-0 text-center text-[0.7rem] text-muted">{isFolder ? (open ? "▾" : "▸") : ""}</span>
             <span className="truncate">{isFolder ? node.name : node.name.replace(/\.md$/, "")}</span>

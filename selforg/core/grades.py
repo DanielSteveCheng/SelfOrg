@@ -12,6 +12,8 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from selforg.core.files import atomic_write_json
+
 GRADES_FILE = "_grades.json"
 # Default US letter scale: minimum percentage for each letter.
 SCALE = [("A", 93), ("A-", 90), ("B+", 87), ("B", 83), ("B-", 80), ("C+", 77), ("C", 73), ("C-", 70),
@@ -141,10 +143,7 @@ def load(vault_root: Path) -> list[Course]:
 
 
 def save(vault_root: Path, courses: list[Course]) -> None:
-    path = vault_root / GRADES_FILE
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps([asdict(c) for c in courses], indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(vault_root / GRADES_FILE, [asdict(c) for c in courses])
 
 
 def parse_number(text: str, what: str) -> float:

@@ -16,6 +16,7 @@ from selforg.core import claude, grades, learn, study
 from selforg.core.events import CalendarStore
 from selforg.core.tasks import TaskStore, parse_line
 from selforg.core.vault import Vault
+from selforg.core.files import atomic_write
 
 PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "weekly_review.md"
 REVIEWS_DIR = "Reviews"
@@ -149,5 +150,5 @@ def write_review(vault_root: Path, model: str, today: date | None = None, ask=No
     body += ["## The numbers", "", facts]
     path = review_path(vault_root, today)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(body), encoding="utf-8")
+    atomic_write(path, "\n".join(body))
     return path, warning

@@ -2,7 +2,7 @@
 import { EditorSelection, type EditorState, type Line, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
-export const INDENT = "  "; // same as the TUI
+const INDENT = "  "; // same as the TUI
 
 /** Ctrl+B / Ctrl+I: wrap the selection, or unwrap it if it's already wrapped. With nothing
  * selected, insert the pair and put the cursor between ("start typing bold"). */

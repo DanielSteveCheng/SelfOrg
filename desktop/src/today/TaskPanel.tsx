@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, desktop, errorText, runJob } from "../api";
 import { useToast } from "../components/toast";
-import { Empty, inputCls, Panel, Toolbar } from "../components/ui";
+import { Empty, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { useApp } from "../context";
 import type { CanvasItem, Priority, Task, TaskList } from "../types";
-import { fmtDay, isTyping, keyOf, todayIso, useInterval, useOnFocus } from "../util";
+import { fmtDay, isTyping, todayIso, useInterval, useOnFocus, handleKeys } from "../util";
 import CanvasDialog from "./CanvasDialog";
 
 const PRIORITIES: Priority[] = ["high", "normal", "low"];
@@ -148,7 +148,6 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isTyping(e)) return;
-    const k = keyOf(e);
     const map: Record<string, () => unknown> = {
       ArrowDown: () => setSel((s) => Math.min(s + 1, tasks.length - 1)),
       ArrowUp: () => setSel((s) => Math.max(s - 1, 0)),
@@ -166,11 +165,7 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       i: () => setCanvasOpen(true),
       o: () => actions.openCanvas(),
     };
-    if (k && map[k]) {
-      e.preventDefault();
-      e.stopPropagation();
-      map[k]();
-    }
+    handleKeys(e, map);
   };
 
   useEffect(() => {
@@ -248,9 +243,7 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
             aria-selected={i === sel}
             onClick={() => setSel(i)}
             onDoubleClick={() => actions.edit(i)}
-            className={`group flex items-start gap-2 rounded-md px-2 py-1.5 ${
-              i === sel ? "bg-raised ring-1 ring-accent/50" : "hover:bg-raised/60"
-            }`}
+            className={`group flex items-start gap-2 rounded-md px-2 py-1.5 ${rowCls(i === sel)}`}
           >
             <button
               aria-label={t.done ? "Mark not done" : "Mark done"}

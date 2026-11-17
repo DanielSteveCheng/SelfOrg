@@ -110,7 +110,6 @@ def to_docx(text: str, title: str, dest: Path) -> Path:
     doc.core_properties.title = title
     tokens = _md().parse(_prepare(text))
     lists: list[str] = []  # stack of "bullet" / "ordered"
-    para_style: str | None = None
     quote = 0
     i = 0
     while i < len(tokens):

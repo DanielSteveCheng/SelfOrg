@@ -277,16 +277,22 @@ function lineClasses(state: EditorState, from: number, to: number, cls: string):
 
 interface PreviewState {
   focused: boolean;
+  active: string; // the raw (being edited) lines, e.g. "4,5": moving within them changes nothing
   decorations: DecorationSet;
 }
 
+const activeKey = (state: EditorState, focused: boolean) => [...activeLines(state, focused)].join(",");
+
 const previewField = StateField.define<PreviewState>({
-  create: (state) => ({ focused: false, decorations: build(state, false) }),
+  create: (state) => ({ focused: false, active: "", decorations: build(state, false) }),
   update(value, tr) {
     let focused = value.focused;
     for (const e of tr.effects) if (e.is(setFocus)) focused = e.value;
-    if (!tr.docChanged && !tr.selection && focused === value.focused && !tr.reconfigured) return value;
-    return { focused, decorations: build(tr.state, focused) };
+    const active = activeKey(tr.state, focused);
+    // Rebuild only when the text changes or the cursor moves to other lines (not on every
+    // arrow key within a line), which keeps long notes fast.
+    if (!tr.docChanged && !tr.reconfigured && active === value.active) return value.focused === focused ? value : { ...value, focused };
+    return { focused, active, decorations: build(tr.state, focused) };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
 });

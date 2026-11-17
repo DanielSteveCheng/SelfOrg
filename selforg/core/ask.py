@@ -18,7 +18,8 @@ from datetime import datetime
 from pathlib import Path
 
 from selforg.core import claude, learn
-from selforg.core.vault import Vault, is_hidden
+from selforg.core.vault import Vault
+from selforg.core.files import atomic_write
 
 PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "ask_notes.md"
 CHUNK_CHARS = 1200
@@ -235,5 +236,5 @@ def save_answer(vault: Vault, question: str, answer: Answer) -> Path:
         c = answer.sources[i - 1]
         target = c.rel.rsplit(".", 1)[0] if c.kind != "material" else c.rel
         lines.append(f"- [{i}] [[{target}]]" + (f" › {c.title}" if c.title else ""))
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    atomic_write(path, "\n".join(lines) + "\n")
     return path

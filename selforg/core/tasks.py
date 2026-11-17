@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+from selforg.core.files import atomic_write
+
 PRIORITIES = ("high", "normal", "low")
 _LINE_RE = re.compile(r"^\s*- \[( |x|X)\] (.*)$")
 _FILE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
@@ -138,11 +140,8 @@ class TaskStore:
         return out
 
     def save(self, day: date, tasks: list[Task]) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
         content = f"# {day.isoformat()}\n\n" + "".join(t.to_line() + "\n" for t in tasks)
-        tmp = self.path_for(day).with_suffix(".tmp")
-        tmp.write_text(content, encoding="utf-8")
-        tmp.replace(self.path_for(day))  # atomic: never leaves a half-written file to sync
+        atomic_write(self.path_for(day), content)  # never leaves a half-written file to sync
 
     def _latest_before(self, day: date) -> date | None:
         if not self.dir.is_dir():

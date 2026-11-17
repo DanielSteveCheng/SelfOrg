@@ -12,7 +12,7 @@ import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Panel, Toolbar } from "../components/ui";
 import { EVENT_HEX } from "../theme";
 import type { CalEvent, CalendarMode } from "../types";
-import { addDays, fmtDay, hhmm, isoOf, isTyping, keyOf, useInterval, useOnFocus } from "../util";
+import { addDays, fmtDay, hhmm, isoOf, isTyping, keyOf, useInterval, useOnFocus, handleKeys } from "../util";
 import EventDialog, { type EventDefaults } from "./EventDialog";
 import FeedsDialog from "./FeedsDialog";
 
@@ -197,12 +197,7 @@ const CalendarPanel = forwardRef<CalendarHandle, Props>(function CalendarPanel(
       d: actions.remove,
       Delete: actions.remove,
     };
-    const run = map[keyOf(e) ?? ""];
-    if (run) {
-      e.preventDefault();
-      e.stopPropagation();
-      run();
-    }
+    handleKeys(e, map);
   };
 
   return (

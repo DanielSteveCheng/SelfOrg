@@ -27,6 +27,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from selforg.core.events import DEFAULT_COLOR, EVENT_COLORS, Event
+from selforg.core.files import atomic_write, atomic_write_json
 
 FEEDS_FILE = Path("_calendar") / "feeds.json"
 IMPORT_DIR = Path("_calendar") / "_imported"
@@ -69,11 +70,7 @@ def load_feeds(vault_root: Path) -> list[Feed]:
 
 
 def save_feeds(vault_root: Path, feeds: list[Feed]) -> None:
-    path = vault_root / FEEDS_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps([asdict(f) for f in feeds], indent=2), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(vault_root / FEEDS_FILE, [asdict(f) for f in feeds])
 
 
 def normalize_url(url: str) -> str:
@@ -213,9 +210,7 @@ def sync_feed(vault_root: Path, feed: Feed, today: date | None = None, fetch=fet
     out.parent.mkdir(parents=True, exist_ok=True)
     header = (f"<!-- synced {datetime.now().isoformat(timespec='seconds')} · {len(events)} events -->\n"
               f"# {feed.name} (read-only copy of a subscribed calendar; edits here are overwritten)\n\n")
-    tmp = out.with_name(out.name + ".tmp")
-    tmp.write_text(header + "".join(e.to_line() + "\n" for e in events), encoding="utf-8")
-    tmp.replace(out)
+    atomic_write(out, header + "".join(e.to_line() + "\n" for e in events))
     return len(events)
 
 

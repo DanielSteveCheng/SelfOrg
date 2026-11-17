@@ -3,6 +3,9 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keyOf } from "../util";
 
+/** A selected / hoverable row in any list (tasks, tree, decks, classes, ...). */
+export const rowCls = (selected: boolean) => (selected ? "bg-raised ring-1 ring-accent/50" : "hover:bg-raised/50");
+
 export const inputCls =
   "w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg placeholder:text-muted " +
   "focus:border-accent focus:outline-none";
@@ -39,7 +42,7 @@ export function Button({ children, onClick, title, variant = "default", disabled
 }
 
 /** [label, action, tooltip]: tooltips name the key, e.g. "Mark done (space)". */
-export type ToolItem = [ReactNode, () => void, string] | null;
+type ToolItem = [ReactNode, () => void, string] | null;
 
 export function Toolbar({ items, className = "" }: { items: ToolItem[]; className?: string }) {
   return (

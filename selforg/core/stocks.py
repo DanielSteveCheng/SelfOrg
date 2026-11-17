@@ -13,6 +13,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from selforg.core.files import atomic_write
 from urllib.parse import quote
 
 _URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=15m"
@@ -121,8 +123,5 @@ class Watchlist:
         return out
 
     def save(self, symbols: list[str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         body = "".join(f"- {s}\n" for s in symbols)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(f"# Stock watchlist\n\n{body}", encoding="utf-8")
-        tmp.replace(self.path)
+        atomic_write(self.path, f"# Stock watchlist\n\n{body}")

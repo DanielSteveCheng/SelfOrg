@@ -22,6 +22,7 @@ from selforg.core import claude, grades
 from selforg.core.events import CalendarStore, Event, make_event
 from selforg.core.materials import extract_text
 from selforg.core.tasks import Task, TaskStore
+from selforg.core.files import atomic_write
 
 PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "syllabus.md"
 LEAD_DAYS = 3
@@ -244,5 +245,5 @@ def _write_summary(vault_root: Path, plan: Plan, course: str, folder: str | None
     if weights:
         lines += ["## Grading", ""] + [f"- {i.data['category']}: {i.data['weight']:g}%" for i in weights] + [""]
     note = target / f"{safe} - syllabus summary.md"
-    note.write_text("\n".join(lines), encoding="utf-8")
+    atomic_write(note, "\n".join(lines))
     return note

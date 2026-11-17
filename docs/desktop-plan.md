@@ -1,6 +1,45 @@
 # Desktop app plan (Electron + React + Tailwind)
 
-Decided 2026-11-17. Not started. Work begins on the branch `desktop`.
+Decided 2026-11-17. Work is on the branch `desktop`.
+
+## Status (2026-11-17)
+- **Phase 1: done.** `selforg/api/` covers every area. Tests are in `tests/test_api.py`.
+- **Phase 2: done.** Electron shell, the React/Tailwind scaffold with theme variables, and the
+  Today tab (audited against the README: Day/Week/Month switch, ‹ › by view unit, day-view
+  click-to-create, feels-like, radar → browser, stocks ▲ change, Canvas Disconnect...).
+- **Phase 3: done.** Notes: tree, CodeMirror 6 editor with live preview (`desktop/src/notes/livePreview.ts`),
+  formatting keys, autosave with "keep both" on conflicts, Preview, search, tags, trash, export,
+  Organize side by side, guide / cards / sheet, syllabus import.
+- **Phase 4: done.** Study (with SRS review), Learn, Ask, Grades and Map. The 2D map is SVG over
+  `core/graph.py`'s own layout (no graph library needed). The 3D view is `web/graph3d.html` served by
+  `core/graph_server.py`; clicks are queued for `GET /graph/3d/opened`.
+- Playwright tests (13) are in `desktop/tests/` (`npm test`). They use `--fake-network`, which
+  also stubs Claude with instant fixed answers.
+- **Next:** Phase 5 (settings page, packaging). Then:
+  - weather animations for the desktop
+  - drag-to-move events
+
+## How it fits together (as built)
+- `python -m selforg.api --watch-stdin` binds 127.0.0.1 on a free port and prints
+  `SELFORG_API_READY {"port": N}`. Electron passes the token in `SELFORG_API_TOKEN`, so it never
+  shows in the process list. The API exits when its stdin closes, so it never outlives the app.
+  `SELFORG_HOME` replaces `~/.selforg`, and `--fake-network` stubs weather, radar and stocks
+  (both are used by the UI tests).
+- Every request needs the `X-SelfOrg-Token` header (or `?t=`). CORS allows only Vite's dev
+  origin and `file://` / `app://`.
+- Slow work (Claude, syncs) is a **job**: a POST returns `{id, status}`, and the UI polls `GET /jobs/{id}`
+  (`waitJob` / `runJob` in `desktop/src/api.ts`).
+- Edits that could collide (task lists, notes, `path.md`) send back the `version` they read.
+  The version is a string (the mtime in ns is too big for a JS number). A mismatch returns 409, and the UI reloads.
+- `selforg/api/background.py` replaces the TUI's timers: reminders every 30 s, and calendar and Canvas
+  sync when stale and every 30 min.
+- The renderer is sandboxed (`contextIsolation`, no Node). `preload.cjs` exposes only `apiInfo`,
+  `openExternal`, `openPath`, `showInFolder`, `pickFiles` and `pathForFile`.
+- Keys: plain-letter keys are ignored while typing (`isTyping`). Panel keys live in `onKeyDown` on the
+  panel and stop propagation. Today-wide keys live on `TodayView`, and tab keys 1–7 on the window. Switching
+  tabs focuses the pane's `[data-autofocus]` element.
+- If a terminal sets `ELECTRON_RUN_AS_NODE=1` (VS Code tooling does), Electron runs as plain
+  Node. The Playwright test clears it, so clear it too if `npm run dev` fails to open a window.
 
 ## Why
 A terminal is a fixed grid of same-sized characters, so the TUI can't have different font
@@ -53,3 +92,14 @@ desktop/tests/      Playwright tests for the UI
 ## Later
 Phone access (see CLAUDE.md) becomes mostly "serve the same React app on the LAN", with
 pairing and a mobile layout.
+
+## Grades from Canvas (done 2026-11-17)
+`core/canvas_grades.py` (pure apart from `fetch`) reads `GET /api/v1/courses?enrollment_state=active&include[]=total_scores`
+and each course's `assignment_groups?include[]=assignments&include[]=submission`. Groups become
+`grades.Category` (group_weight, or each group's share of the points when the course isn't weighted;
+`rules.drop_lowest`), and graded submissions become `grades.Score`. Skipped: ungraded, excused, 0-point
+and `omit_from_final_grade` assignments. Links live in `<vault>/_canvas/grades.json`:
+course id → {name, categories from Canvas, current_score, synced}. Re-syncs replace only those categories,
+and `_grades.json` is copied to `_canvas/grades-backup.json` before each apply. API: `POST /canvas/grades/preview`
+(job), `/apply`, `/unlink`; the Canvas sync job also runs `sync_linked`. `GET /grades` adds `canvas` per class.
+The TUI doesn't have a button for it yet.

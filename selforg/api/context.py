@@ -1,0 +1,72 @@
+"""Shared state for request handlers: the config, the vault, background jobs, and auth."""
+
+from __future__ import annotations
+
+import secrets
+import threading
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+
+from fastapi import HTTPException, Request
+
+from selforg.api.jobs import Jobs
+from selforg.config import Config
+from selforg.core.events import CalendarStore
+from selforg.core.tasks import TaskStore
+from selforg.core.vault import TEXT_EXTS, Vault
+
+TOKEN_HEADER = "X-SelfOrg-Token"
+
+
+@dataclass
+class Context:
+    config: Config
+    vault: Vault
+    token: str
+    jobs: Jobs = field(default_factory=Jobs)
+    cache: dict = field(default_factory=dict)  # short-lived caches (weather), keyed by name
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def root(self) -> Path:
+        return self.vault.root
+
+    @property
+    def model(self) -> str:
+        return self.config.claude_model
+
+    # One store each for the app's lifetime, so their caches (open_due by file mtimes, the
+    # subscribed-calendar copies) are reused across requests instead of re-reading every file.
+    @cached_property
+    def tasks(self) -> TaskStore:
+        return TaskStore(self.root)
+
+    @cached_property
+    def calendar(self) -> CalendarStore:
+        return CalendarStore(self.root)
+
+    def path(self, rel: str, *, exists: bool = True, text: bool = False) -> Path:
+        """A vault-relative path from the UI -> absolute path. Rejects paths outside the
+        vault and app-reserved names ('.' / '_'), like Vault.resolve."""
+        path = self.vault.resolve(rel)  # raises VaultError -> 400
+        if exists and not path.exists():
+            raise HTTPException(404, f"{rel} doesn't exist")
+        if text and path.suffix.lower() not in TEXT_EXTS:
+            raise HTTPException(400, f"{rel} isn't a text note")
+        return path
+
+    def rel(self, path: Path) -> str:
+        return self.vault.rel(path)
+
+
+def get_ctx(request: Request) -> Context:
+    return request.app.state.ctx
+
+
+def require_token(request: Request) -> None:
+    """Every route needs the token, as a header (fetch) or ?t= (links opened in a browser)."""
+    ctx: Context = request.app.state.ctx
+    given = request.headers.get(TOKEN_HEADER) or request.query_params.get("t") or ""
+    if not secrets.compare_digest(given, ctx.token):
+        raise HTTPException(403, "Missing or wrong SelfOrg token")

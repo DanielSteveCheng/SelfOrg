@@ -12,6 +12,8 @@ import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+from selforg.core.files import atomic_write, atomic_write_json
 from urllib.parse import quote
 
 TEXT_EXTS = {".md", ".txt"}
@@ -111,8 +113,7 @@ class Vault:
             path = path.with_suffix(".md")
         if path.exists():
             raise VaultError(f"{self.rel(path)} already exists")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"# {path.stem}\n\n", encoding="utf-8")
+        atomic_write(path, f"# {path.stem}\n\n")
         return path
 
     def create_folder(self, parent: Path, name: str) -> Path:
@@ -151,11 +152,7 @@ class Vault:
             return {}
 
     def _save_trash_index(self, index: dict[str, dict]) -> None:
-        self.trash_dir.mkdir(exist_ok=True)
-        path = self.trash_dir / TRASH_INDEX
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(index, indent=1, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
+        atomic_write_json(self.trash_dir / TRASH_INDEX, index, indent=1)
 
     def trash(self, path: Path) -> Path:
         """Move to <vault>/.trash instead of deleting permanently."""

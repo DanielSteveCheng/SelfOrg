@@ -6,7 +6,7 @@ import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
-import { cycleHeading, indent, outdent, toggleBullets, toggleNumbers, toggleWrap } from "./commands";
+import { indent, outdent, toggleBullets, toggleWrap } from "./commands";
 import { livePreview, type PreviewHandlers } from "./livePreview";
 
 export interface EditorHandle {
@@ -130,4 +130,3 @@ const NoteEditor = forwardRef<EditorHandle, Props>(function NoteEditor(props, re
 
 export default NoteEditor;
 
-export const formatting = { toggleWrap, toggleBullets, toggleNumbers, cycleHeading, indent, outdent };

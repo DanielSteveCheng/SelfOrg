@@ -20,7 +20,8 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const now = new Date();
 export const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
-export async function launch(files: Record<string, string> = {}): Promise<App> {
+/** files: vault files to create; home: files for ~/.selforg (e.g. canvas.json). */
+export async function launch(files: Record<string, string> = {}, home: Record<string, string> = {}): Promise<App> {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "selforg-ui-"));
   const vault = path.join(tmp, "vault");
   fs.mkdirSync(vault);
@@ -29,6 +30,8 @@ export async function launch(files: Record<string, string> = {}): Promise<App> {
     fs.writeFileSync(path.join(vault, rel), text);
   };
   for (const [rel, text] of Object.entries(files)) write(rel, text);
+  fs.mkdirSync(path.join(tmp, "home"), { recursive: true });
+  for (const [rel, text] of Object.entries(home)) fs.writeFileSync(path.join(tmp, "home", rel), text);
   // Editors' terminals (VS Code tools) may set this, which turns Electron into plain Node.
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
   const app = await electron.launch({

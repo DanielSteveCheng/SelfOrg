@@ -15,7 +15,7 @@ from textual.widgets import Button, DirectoryTree, Input, Label, ListItem, ListV
 
 from selforg.core import claude, learn
 from selforg.core.learn import Topic
-from selforg.core.materials import SUPPORTED, MaterialError, extract_text, parse_paths
+from selforg.core.materials import SUPPORTED, MaterialError, parse_paths
 from selforg.core.vault import Vault
 from selforg.screens.dialogs import ConfirmDialog
 from selforg.screens.toolbar import Toolbar, ToolbarHost

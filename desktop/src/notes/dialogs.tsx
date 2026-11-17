@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
-import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls } from "../components/ui";
+import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, rowCls } from "../components/ui";
 import { keyOf } from "../util";
 
 /** A keyboard-friendly list: ↑/↓ to move, Enter or double-click to pick. */
@@ -19,7 +19,7 @@ function useListKeys<T>(items: T[], onPick: (item: T) => void) {
   return { sel, setSel, onKeyDown };
 }
 
-const rowCls = (on: boolean) => `cursor-default px-3 py-1.5 text-[0.85rem] ${on ? "bg-raised" : "hover:bg-raised/50"}`;
+const listRow = (on: boolean) => `cursor-default px-3 py-1.5 text-[0.85rem] ${rowCls(on)}`;
 
 // ---- search -----------------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ export function SearchDialog({ onOpen, onClose }: { onOpen(path: string, line: n
       <ul role="listbox" aria-label="Results" className="mt-3 max-h-[55vh] overflow-y-auto rounded-md border border-line">
         {q && hits.length === 0 && <Empty>No matches.</Empty>}
         {hits.map((h, i) => (
-          <li key={`${h.path}:${h.line}:${i}`} role="option" aria-selected={i === sel} onClick={() => setSel(i)} onDoubleClick={() => pick(h)} className={rowCls(i === sel)}>
+          <li key={`${h.path}:${h.line}:${i}`} role="option" aria-selected={i === sel} onClick={() => setSel(i)} onDoubleClick={() => pick(h)} className={listRow(i === sel)}>
             <div className="font-medium">{h.path}</div>
             <div className="truncate text-muted">
               {h.text === "(name match)" ? "name matches" : `${h.line + 1}: ${h.text}`}
@@ -112,7 +112,7 @@ export function TagsDialog({ initial, onOpen, onClose }: { initial?: string; onO
           >
             {names.map((t, i) => (
               <li key={t} role="option" aria-selected={t === tag} onClick={() => { tagKeys.setSel(i); setTag(t); }}
-                className={`flex ${rowCls(i === tagKeys.sel || t === tag)}`}>
+                className={`flex ${listRow(i === tagKeys.sel || t === tag)}`}>
                 <span className="flex-1 text-accent">#{t}</span>
                 <span className="text-muted">{tags[t].length}</span>
               </li>
@@ -123,7 +123,7 @@ export function TagsDialog({ initial, onOpen, onClose }: { initial?: string; onO
             {!tag && <Empty>Pick a tag.</Empty>}
             {uses.map((u, i) => (
               <li key={u.path} role="option" aria-selected={i === useKeys.sel} onClick={() => useKeys.setSel(i)}
-                onDoubleClick={() => { onClose(); onOpen(u.path, u.line); }} className={rowCls(i === useKeys.sel)}>
+                onDoubleClick={() => { onClose(); onOpen(u.path, u.line); }} className={listRow(i === useKeys.sel)}>
                 {u.path} <span className="text-muted">· line {u.line + 1}</span>
               </li>
             ))}
@@ -201,7 +201,7 @@ export function TrashDialog({ onChanged, onClose }: { onChanged(): void; onClose
         <ul role="listbox" aria-label="Trash" tabIndex={0} data-autofocus className="max-h-[50vh] overflow-y-auto rounded-md border border-line outline-none focus:border-accent">
           {items.map((it, i) => (
             <li key={it.id} role="option" aria-selected={i === keys.sel} onClick={() => keys.setSel(i)} onDoubleClick={() => void restore(it)}
-              className={`grid grid-cols-[1fr_1fr_9rem_5rem] gap-3 ${rowCls(i === keys.sel)}`}>
+              className={`grid grid-cols-[1fr_1fr_9rem_5rem] gap-3 ${listRow(i === keys.sel)}`}>
               <span className="truncate font-medium">{it.is_dir ? "📁 " : ""}{it.name}</span>
               <span className="truncate text-muted">{it.original ?? "(unknown folder)"}</span>
               <span className="text-muted">{it.deleted ? new Date(it.deleted).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : ""}</span>

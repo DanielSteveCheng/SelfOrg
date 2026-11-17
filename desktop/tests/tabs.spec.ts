@@ -55,7 +55,6 @@ test("learn: tick steps and talk to the tutor", async () => {
 
 test("ask: an answer with citations that open the note", async () => {
   const { page } = s;
-  await page.keyboard.press("Escape"); // leave the editor (number keys type text there), then switch tabs
   await page.keyboard.press("6");
   await expect(page.getByRole("textbox", { name: "Question" })).toBeFocused();
   await page.keyboard.type("What do mitochondria do?");
@@ -64,6 +63,7 @@ test("ask: an answer with citations that open the note", async () => {
   await expect(page.getByRole("region", { name: "Sources" })).toContainText("bio");
   await page.getByRole("button", { name: "[1]", exact: true }).click();
   await expect(page.getByRole("region", { name: "Note" })).toContainText("Mitochondria");
+  await expect(page.locator(".cm-content")).toBeFocused(); // the citation put the cursor at the cited line
   await page.keyboard.press("Escape"); // leave the editor (number keys type text there), then switch tabs
   await page.keyboard.press("6");
   await expect(page.getByRole("textbox", { name: "Question" })).toBeFocused();
@@ -106,4 +106,29 @@ test("map: find a node and open it", async () => {
   await expect(page.getByRole("region", { name: "Selected" })).toContainText("bio"); // its connection
   await page.getByRole("button", { name: "Open (Enter)" }).click();
   await expect(page.getByRole("region", { name: "Note" })).toContainText("DNA holds the code");
+});
+
+test("grades: import a class from Canvas and keep it linked", async () => {
+  await s.close(); // this test needs Canvas set up before start
+  s = await launch({}, { "canvas.json": JSON.stringify({ url: "https://x.instructure.com", token: "t" }) });
+  const { page } = s;
+  await page.keyboard.press("7");
+  await page.getByTitle("Import classes, weights and scores from Canvas (they stay in sync)").click();
+  const dialog = page.getByRole("dialog", { name: "Grades from Canvas" });
+  await expect(dialog).toContainText("Canvas: 87.2% (B+)");
+  await expect(dialog).toContainText("Exams 60%, Homework 40% (drop 1)");
+  await dialog.getByRole("button", { name: "Import 1 class" }).click();
+  await expect(page.getByRole("option", { name: /CS 201/ })).toContainText("B+ · 87.2%"); // 92 * .6 + 80 * .4, same as Canvas
+  await expect(page.getByRole("region", { name: "Class", exact: true })).toContainText("Canvas says 87.2%");
+  const saved = JSON.parse(s.file("_grades.json"));
+  expect(saved[0].categories.map((c: { name: string }) => c.name)).toEqual(["Exams", "Homework"]);
+  // Canvas owns its categories and the class name: read-only here.
+  const cls = page.getByRole("region", { name: "Class", exact: true });
+  await expect(cls.getByTitle("Synced from Canvas: read-only").first()).toBeVisible();
+  await expect(cls.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  await page.getByRole("listbox", { name: "Classes" }).focus();
+  await page.keyboard.press("d");
+  await expect(page.getByText(/synced from Canvas. Use “Stop syncing” first/)).toBeVisible();
+  await page.getByRole("button", { name: "Stop syncing" }).click();
+  await expect(page.getByRole("region", { name: "Class", exact: true })).not.toContainText("Canvas says");
 });

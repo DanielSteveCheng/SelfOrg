@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from selforg.core import learn, study
-from selforg.core.vault import Vault, is_hidden
+from selforg.core.vault import Vault
 
 _LINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]+)?\]\]")
 KINDS = ("note", "folder", "guide", "cards", "sheet", "learn", "tag")

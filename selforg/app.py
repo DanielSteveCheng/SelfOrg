@@ -7,7 +7,7 @@ from pathlib import Path
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.widgets import Footer, Header, Static, TabbedContent, TabPane, Tabs
+from textual.widgets import Footer, Header, TabbedContent, TabPane, Tabs
 
 from selforg.config import CONFIG_PATH, Config, load_config
 from selforg.core.vault import Vault
@@ -116,7 +116,7 @@ class SelfOrgApp(App):
 
     def check_reminders(self) -> None:
         """Send desktop notifications that are due (events soon, tasks due, weekly review)."""
-        from datetime import date, datetime, time
+        from datetime import datetime
         from selforg.core import reminders
         from selforg.core.events import CalendarStore
         from selforg.core.tasks import TaskStore

@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
-import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, Panel, Toolbar } from "../components/ui";
+import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { type NavTarget, useApp } from "../context";
-import type { TreeNode } from "../notes/FolderTree";
-import { isTyping, keyOf, useOnFocus } from "../util";
+import { flattenTree, type TreeNode } from "../types";
+import { isTyping, keyOf, useOnFocus, handleKeys } from "../util";
 import GenerateDialog, { type GenerateRequest, KIND_LABEL, type StudyKind } from "./GenerateDialog";
 
 interface Item {
@@ -116,12 +116,7 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
       d: () => item && setDeleting(item),
       Delete: () => item && setDeleting(item),
     };
-    const run = map[keyOf(e) ?? ""];
-    if (run) {
-      e.preventDefault();
-      e.stopPropagation();
-      void run();
-    }
+    handleKeys(e, map);
   };
 
   if (review) {
@@ -159,9 +154,7 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
               aria-selected={i === sel}
               onClick={() => setSel(i)}
               onDoubleClick={() => actions.primary(it)}
-              className={`grid cursor-default grid-cols-[1.5rem_minmax(0,2fr)_minmax(0,2fr)_9rem] items-center gap-3 rounded-md px-3 py-2 text-[0.9rem] ${
-                i === sel ? "bg-raised ring-1 ring-accent/50" : "hover:bg-raised/50"
-              }`}
+              className={`grid cursor-default grid-cols-[1.5rem_minmax(0,2fr)_minmax(0,2fr)_9rem] items-center gap-3 rounded-md px-3 py-2 text-[0.9rem] ${rowCls(i === sel)}`}
             >
               <span className={ICON_CLS[it.kind]}>{ICON[it.kind]}</span>
               <span className="truncate font-medium" title={it.title}>{it.title}</span>
@@ -215,17 +208,8 @@ function NewDialog({ onPick, onClose }: { onPick(r: GenerateRequest): void; onCl
   const [source, setSource] = useState("");
 
   useEffect(() => {
-    void api.get<TreeNode[]>("/notes/tree").then((tree) => {
-      const out: { path: string; folder: boolean }[] = [];
-      const walk = (nodes: TreeNode[]) => nodes.forEach((n) => {
-        if (n.type === "folder" && n.name !== "study") {
-          out.push({ path: n.path, folder: true });
-          walk(n.children ?? []);
-        } else if (n.type === "note") out.push({ path: n.path, folder: false });
-      });
-      walk(tree);
-      setSources(out);
-    });
+    void api.get<TreeNode[]>("/notes/tree").then((tree) =>
+      setSources(flattenTree(tree, (n) => n.name === "study").map((n) => ({ path: n.path, folder: n.type === "folder" }))));
   }, []);
 
   const shown = sources.filter((s) => s.path.toLowerCase().includes(filter.toLowerCase())).slice(0, 200);

@@ -22,6 +22,7 @@ from typing import Callable
 
 from selforg.core import claude, skills, srs
 from selforg.core.vault import TEXT_EXTS, Vault, is_hidden
+from selforg.core.files import atomic_write
 
 STUDY_DIR = "study"
 MAX_SOURCE_CHARS = 150_000
@@ -83,11 +84,7 @@ def output_path(target: Path, kind: str, ext: str) -> Path:
     return base.with_name(base.name + SUFFIX[kind] + ext)
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+_write = atomic_write  # every study output is written atomically
 
 
 # ---- "Notes for Claude" (extra instructions) ----------------------------------

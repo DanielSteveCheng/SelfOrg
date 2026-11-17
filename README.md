@@ -795,6 +795,27 @@ Letters use the usual US scale (A 93, A- 90, B+ 87, B 83 …). Change `SCALE` in
 `selforg/core/grades.py` if your school's is different. Grades are saved in the vault
 (`_grades.json`), so they sync to your other computers.
 
+#### Grades from Canvas (desktop app)
+
+If Canvas is set up (Today → **Canvas**), click **Canvas** on the Grades toolbar. SelfOrg reads
+your active courses. For each one it shows Canvas's own current grade, its categories and weights,
+and how many assignments are graded. Tick the classes you want and click **Import**.
+
+- Each Canvas **assignment group** becomes a weighted category, with its "drop lowest" rule. Your
+  **graded scores** become scores. Ungraded, excused and "doesn't count" assignments are left out.
+  A course graded by total points gets weights in proportion to each group's points.
+- It matches an existing class by name, so you can change the name before importing (e.g. to
+  "CS201"). Categories you added yourself are kept.
+- Imported classes stay **linked**: they update with every Canvas sync (every 30 minutes, or
+  **Sync now** on the class). The class shows **Canvas says 87.2%** next to SelfOrg's own
+  calculation. **Stop syncing** unlinks it, and the class and its scores stay.
+- **What came from Canvas is read-only** (marked 🔒 Canvas): its categories, weights and scores, and the
+  class's name. Change those in Canvas. You can still add your own categories and scores and pick
+  a target. To rename or delete the class, click **Stop syncing** first. This applies in the terminal
+  app's Grades tab too.
+- Before each import, the old `_grades.json` is copied to `_canvas/grades-backup.json`.
+- It only reads from Canvas. Some teachers hide grades or totals; those courses are listed as skipped.
+
 #### Import a syllabus
 
 Click **From syllabus** (Grades tab) or **Syllabus** (Notes tab) and pick the syllabus
@@ -812,6 +833,55 @@ it found. Untick anything you don't want, check the class name, then click **Imp
 If the syllabus leaves out the year, Claude works out the right one. Anything without an
 exact date (e.g. "TBA") is listed as skipped, not guessed. Importing the same syllabus again
 won't create duplicates.
+
+## Desktop app (preview)
+
+A desktop version of SelfOrg (Electron + React) has **every tab**: Today, Notes, Study, Learn,
+Map, Ask and Grades. It uses the same vault, the same settings file and the same Python code as
+the terminal app, so you can use both and switch any time. The keys are the same as in the
+terminal app (see each tab above), and every action also has a button.
+
+**Set up (once):** you need [Node.js](https://nodejs.org) 20 or newer as well as the Python setup above.
+
+```powershell
+pip install -e ".[desktop]"     # with the venv active: adds the local engine (FastAPI)
+cd desktop
+npm install
+```
+
+**Run:** `npm run dev` in `desktop/`. Add `-- --vault D:\TestVault` to try it on another vault.
+
+What's different from the terminal app:
+
+- **Text size and theme:** **A−** / **A+** and **☾ / ☀** in the top-right change the font size and
+  switch between dark and light. They're saved for this computer. A full settings page (fonts, colors,
+  layout) is coming.
+- **Today:**
+  - The calendar has **Day · Week · Month** buttons, and **‹ ›** step by day, week or month.
+  - Drag across the day or week view to create an event, or click an empty time in the day view
+    for a one-hour event.
+  - Click an event to edit it. Read-only items (subscribed calendars, Canvas) show their details;
+    a ⚑ due date jumps to its day.
+  - **Tab** moves between events, and **Enter** / **e** / **d** work on the focused one.
+  - Deleting a task shows **Undo** for a few seconds.
+  - The weather animations are still terminal-only.
+- **Notes:**
+  - The editor is a real text editor with the same Obsidian-style live preview, and **Ctrl+I**
+    works for italic (Ctrl+T still does too).
+  - Click a checkbox in the preview to tick it.
+  - Deleting a note or folder shows **Undo**.
+  - **Organize** shows Claude's version as a rendered page next to yours.
+- **Study:** reviewing a deck shows the card full-size. **Space** shows the answer, **1–4** rate
+  it (with the next due date under each button), and **h** shows the hint.
+- **Learn:** the path, the tutor chat and your files are side by side. Tick steps right in the
+  path, and drop files onto **Your files** to add them.
+- **Map:** the same layout as the terminal map, drawn with real lines. Scroll to zoom and drag to
+  pan. **3D view** opens the 3D web in your browser, and clicking a node there jumps to it in the app.
+- **Grades:** **Canvas** imports your classes, weights and scores and keeps them in sync (see
+  [Grades from Canvas](#grades-from-canvas-desktop-app)).
+- **Ask:** citations like **[1]** are links. Click one to open that note at the cited spot.
+- **Notifications and syncing:** while the desktop app is open, it sends the same reminders as the
+  terminal app. It also syncs subscribed calendars and Canvas every 30 minutes.
 
 ## Your vault (where data lives)
 

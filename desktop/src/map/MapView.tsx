@@ -7,7 +7,7 @@ import { api, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
 import { Dialog, Empty, inputCls, Panel, Toolbar } from "../components/ui";
 import { type NavTarget, useApp } from "../context";
-import { isTyping, keyOf, useInterval } from "../util";
+import { handleKeys, isTyping, useInterval } from "../util";
 
 interface Node { id: string; kind: string; label: string; group: string; degree: number; x: number; y: number; path: string }
 interface Link { source: string; target: string; kind: string }
@@ -21,7 +21,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 const LINK_LABEL: Record<string, string> = { link: "link", source: "made from", folder: "in folder", tag: "tagged", topic: "topic" };
 
-export function navTargetFor(n: { kind: string; path: string; label: string }): NavTarget | null {
+function navTargetFor(n: { kind: string; path: string; label: string }): NavTarget | null {
   if (n.kind === "note" || n.kind === "guide") return { kind: "note", path: n.path };
   if (n.kind === "cards" || n.kind === "sheet") return { kind: "study", path: n.path };
   if (n.kind === "learn") return { kind: "learn", name: n.label };
@@ -129,7 +129,6 @@ export default function MapView({ active }: { active: boolean }) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isTyping(e)) return;
-    const k = keyOf(e);
     const map: Record<string, () => unknown> = {
       ArrowLeft: () => jump(-1, 0), ArrowRight: () => jump(1, 0), ArrowUp: () => jump(0, -1), ArrowDown: () => jump(0, 1),
       "shift+ArrowLeft": () => setView((v) => ({ ...v, x: v.x + 60 })), "shift+ArrowRight": () => setView((v) => ({ ...v, x: v.x - 60 })),
@@ -138,12 +137,7 @@ export default function MapView({ active }: { active: boolean }) {
       "0": () => setView({ k: 1, x: 0, y: 0 }), "/": () => setFinding(true),
       f: () => setFolders((x) => !x), t: () => setTags((x) => !x), r: () => void load(), g: () => void open3d(),
     };
-    const run = map[k ?? ""];
-    if (run) {
-      e.preventDefault();
-      e.stopPropagation();
-      void run();
-    }
+    handleKeys(e, map);
   };
 
   const svgPoint = (e: { clientX: number; clientY: number }) => {

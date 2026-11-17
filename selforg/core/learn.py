@@ -17,6 +17,7 @@ from pathlib import Path
 from selforg.core import claude
 from selforg.core.materials import MaterialError, extract_text
 from selforg.core.skills import CLAUDE_SKILLS_DIR
+from selforg.core.files import atomic_write
 
 LEARN_DIR = "Learn"
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
@@ -92,7 +93,7 @@ def material_text(file: Path) -> str:
         return cache.read_text(encoding="utf-8")
     text = extract_text(file)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(text, encoding="utf-8")
+    atomic_write(cache, text)
     return text
 
 
@@ -169,7 +170,7 @@ def make_path(vault_root: Path, topic: str, level: str, goal: str, time_budget: 
     body = claude._strip_fences(result.text)
     if not body:
         raise LearnError("Claude returned an empty learning path")
-    (folder / "path.md").write_text(body + "\n", encoding="utf-8")
+    atomic_write(folder / "path.md", body + "\n")
     return new
 
 
@@ -190,8 +191,8 @@ def rebuild_path(topic: Topic, model: str, ask=None) -> Topic:
         raise LearnError("Claude returned an empty learning path")
     backup = topic.folder / "path (before rebuild).md"
     if current:
-        backup.write_text(current, encoding="utf-8")
-    topic.path_file.write_text(body + "\n", encoding="utf-8")
+        atomic_write(backup, current)
+    atomic_write(topic.path_file, body + "\n")
     return topic
 
 

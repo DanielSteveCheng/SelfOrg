@@ -5,8 +5,7 @@ import { api, desktop, errorText, waitJob } from "../api";
 import { useToast } from "../components/toast";
 import { Button, Empty, inputCls, Panel, Toolbar } from "../components/ui";
 import { useApp } from "../context";
-import type { TreeNode } from "../notes/FolderTree";
-import type { Job } from "../types";
+import { flattenTree, type Job, type TreeNode } from "../types";
 
 interface Source {
   n: number;
@@ -45,12 +44,8 @@ export default function AskView({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (!active) return;
-    void api.get<TreeNode[]>("/notes/tree").then((tree) => {
-      const out: string[] = [];
-      const walk = (ns: TreeNode[]) => ns.forEach((n) => n.type === "folder" && (out.push(n.path), walk(n.children ?? [])));
-      walk(tree);
-      setFolders(out);
-    });
+    void api.get<TreeNode[]>("/notes/tree").then((tree) =>
+      setFolders(flattenTree(tree).filter((n) => n.type === "folder").map((n) => n.path)));
   }, [active]);
   useEffect(() => end.current?.scrollIntoView({ block: "end" }), [turns]);
 

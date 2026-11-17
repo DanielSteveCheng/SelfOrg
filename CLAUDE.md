@@ -25,8 +25,8 @@ tools. README.md is the user-facing manual.
   `_wide_maps` maps the mouse column back to the raw column.
 - Switching tabs must move focus into the new pane immediately (see `SelfOrgApp._focus_pane`).
   Otherwise Textual refocuses a widget in the hidden pane and flips back to it.
-- The vault is synced across computers (OneDrive): plain files only, atomic writes (write `.tmp` then replace),
-  never a shared database. Names starting with `.` or `_` are reserved for the app (`_tasks`, `.trash`).
+- The vault is synced across computers (OneDrive): plain files only, atomic writes, never a shared database.
+  Always write through `core/files.py` (`atomic_write` / `atomic_write_json`: `<name>.tmp`, then replace). Names starting with `.` or `_` are reserved for the app (`_tasks`, `.trash`).
 - Deleting moves items to `.trash` (`Vault.trash`, which records each item's original path in `.trash/_index.json`).
   Never permanently delete user data: the Trash window (`screens/trash.py`) restores items or sends them to the OS
   Recycle Bin via `send2trash` (`Vault.empty_trash`). Tests monkeypatch `send2trash.send2trash`.
@@ -78,8 +78,19 @@ tools. README.md is the user-facing manual.
   bar, which would disable Today's keys).
 
 ## Roadmap
-**Next: desktop app** (Electron + React + Tailwind, decided 2026-11-17; not started). It's a second
-frontend over the same `core/`, built on the branch `desktop`. Read `docs/desktop-plan.md` before starting.
+**In progress: desktop app** (Electron + React + Tailwind, decided 2026-11-17). It's a second
+frontend over the same `core/`, built on the branch `desktop`. Read `docs/desktop-plan.md` (Status and
+"How it fits together") before continuing. Phases 1–4 are done: the API (`selforg/api/`, tests in
+`tests/test_api.py`) and every tab in `desktop/src/` (Playwright tests in `desktop/tests/`). Next: Phase 5
+(settings page, packaging). Desktop commands: in `desktop/`, `npm run dev`, `npm test`, `npm run typecheck`.
+API deps are the `desktop` extra (`pip install -e ".[desktop,dev]"`). New API routes go in
+`selforg/api/routes/`, wrap `core/` without changing it, and need a test in `tests/test_api.py`.
+UI conventions: panel keys go through `handleKeys(e, map)` after an `isTyping(e)` check (it also blocks keys while a
+dialog is open); list rows use `rowCls(selected)`; every action is a `Toolbar` button too; cross-tab jumps use
+`useApp().navigate(...)`. The API keeps one `ctx.tasks` / `ctx.calendar` store (their caches matter).
+**Outside sources are read-only:** every network call is a GET. Subscribed calendars, Canvas items and
+due-date pseudo-events can't be edited (API `_own()` guard). Canvas-synced classes are locked where Canvas owns them
+(`canvas_grades.save_checked`, used by both the API and the TUI's Grades screen).
 
 Steps 1–5 are done (Today, Notes, Study, Learn, Map).
 
@@ -115,6 +126,8 @@ once (`Task.source`, serialized as a `canvas:<type>-<id>` token) and ticks them 
 snapshot items as `CANVAS_FEED` pseudo-events and skips the ⚑ entry for tasks with a source. The sync worker,
 the Canvas button and `i`/`o` are in `TaskPanel`, and the window is `screens/canvas.py`. Tests pass a fake `fetch` (or
 monkeypatch `canvas.fetch_json`).
+Grades from Canvas (done 2026-11-17, desktop UI only so far): `core/canvas_grades.py` (assignment groups → `grades`
+categories and scores, linked courses in `<vault>/_canvas/grades.json`, backup before apply). Details are in `docs/desktop-plan.md`.
 
 **Planned: phone access** (user asked for a plan, 2026-11-13; not built). Recommended design: a "Phone mode" in the app
 (like the 3D view's local server) serving a mobile web app on the home network. Pair by scanning a QR code with a

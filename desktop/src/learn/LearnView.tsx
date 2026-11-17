@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, desktop, errorText, runJob } from "../api";
 import { useToast } from "../components/toast";
-import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, Panel, Toolbar } from "../components/ui";
+import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { type NavTarget, useApp } from "../context";
-import { isTyping, keyOf } from "../util";
+import { isTyping, handleKeys } from "../util";
 
 interface Summary {
   name: string;
@@ -156,12 +156,7 @@ export default function LearnView({ request, active }: { request: (NavTarget & {
       d: () => topic && setDeleting(true),
       Delete: () => topic && setDeleting(true),
     };
-    const run = map[keyOf(e) ?? ""];
-    if (run) {
-      e.preventDefault();
-      e.stopPropagation();
-      void run();
-    }
+    handleKeys(e, map);
   };
 
   return (
@@ -184,7 +179,7 @@ export default function LearnView({ request, active }: { request: (NavTarget & {
           {topics && topics.length === 0 && <Empty>No skills yet. Press n to build a learning path.</Empty>}
           {topics?.map((t, i) => (
             <li key={t.name} role="option" aria-selected={i === sel} onClick={() => setSel(i)}
-              className={`rounded-md px-3 py-2 text-[0.9rem] ${i === sel ? "bg-raised ring-1 ring-accent/50" : "hover:bg-raised/50"}`}>
+              className={`rounded-md px-3 py-2 text-[0.9rem] ${rowCls(i === sel)}`}>
               <div className="font-medium">{t.name}</div>
               <div className="mt-1 h-1.5 overflow-hidden rounded bg-bg">
                 <div className="h-full bg-ok" style={{ width: `${t.total ? (100 * t.done) / t.total : 0}%` }} />

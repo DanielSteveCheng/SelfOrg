@@ -6,12 +6,13 @@ import { useToast } from "../components/toast";
 import { ChoiceDialog, Empty, Panel, PromptDialog, Toolbar } from "../components/ui";
 import { type NavTarget, useApp } from "../context";
 import GenerateDialog, { type GenerateRequest, KIND_LABEL, type StudyKind } from "../study/GenerateDialog";
-import { isTyping, keyOf, useOnFocus } from "../util";
-import { formatting } from "./NoteEditor";
+import { isTyping, useOnFocus, handleKeys } from "../util";
+import * as formatting from "./commands";
 import NoteEditor, { type EditorHandle } from "./NoteEditor";
 import { ExportDialog, SearchDialog, TagsDialog, TrashDialog } from "./dialogs";
-import FolderTree, { findNode, type TreeHandle, type TreeNode } from "./FolderTree";
-import { readSyllabus, SyllabusReviewDialog } from "./SyllabusDialog";
+import FolderTree, { findNode, type TreeHandle } from "./FolderTree";
+import type { TreeNode } from "../types";
+import { readSyllabus, SyllabusReviewDialog } from "../syllabus/SyllabusDialog";
 
 interface NoteFile {
   path: string;
@@ -335,12 +336,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
       c: () => actions.generate("cards"),
       s: () => actions.generate("sheet"),
     };
-    const run = map[keyOf(e) ?? ""];
-    if (run) {
-      e.preventDefault();
-      e.stopPropagation();
-      void run();
-    }
+    handleKeys(e, map);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -540,7 +536,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
 }
 
 /** Rendered Markdown in a sandboxed frame (no scripts). [[links]] and web links are handled here. */
-export function HtmlPage({ html, onWiki, label }: { html: string; onWiki(target: string): void; label: string }) {
+function HtmlPage({ html, onWiki, label }: { html: string; onWiki(target: string): void; label: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   return (
     <iframe
@@ -564,4 +560,3 @@ export function HtmlPage({ html, onWiki, label }: { html: string; onWiki(target:
   );
 }
 
-export type { NavTarget };

@@ -19,8 +19,7 @@ from selforg.core import calendar_sync, canvas, state
 from textual import work
 from selforg.core.tasks import TaskStore
 from selforg.screens.calendar_timegrid import (
-    AllDayChip, DayHeader, DayHeaderClicked, EventBlock, EventClicked, SlotClicked, SlotFiller,
-    day_column, first_visible_slot, gutter, slot_time, week_days,
+    AllDayChip, DayHeader, DayHeaderClicked, EventClicked, SlotClicked, day_column, first_visible_slot, gutter, slot_time, week_days,
 )
 from selforg.screens.dialogs import ConfirmDialog
 from selforg.screens.messages import DayChanged
