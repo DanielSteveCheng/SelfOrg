@@ -78,6 +78,9 @@ tools. README.md is the user-facing manual.
   bar, which would disable Today's keys).
 
 ## Roadmap
+**Next: desktop app** (Electron + React + Tailwind, decided 2026-11-17; not started). It's a second
+frontend over the same `core/`, built on the branch `desktop`. Read `docs/desktop-plan.md` before starting.
+
 Steps 1–5 are done (Today, Notes, Study, Learn, Map).
 
 Notes for Claude (done 2026-11-13): `study.make_*(instructions=…)` append "Extra instructions from the student"
