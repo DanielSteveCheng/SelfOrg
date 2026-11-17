@@ -1,17 +1,23 @@
 from __future__ import annotations
 
-from datetime import date
+import webbrowser
+from datetime import date, datetime, timedelta
 
 from rich.text import Text
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.widgets import Input, Label, ListItem, ListView, Static
 
+from selforg.core import canvas
 from selforg.core.tasks import PRIORITIES, Task, TaskStore, parse_text
 from selforg.screens.messages import TasksChanged
 from selforg.screens.toolbar import Toolbar, ToolbarHost
+
+CANVAS_EVERY = timedelta(minutes=30)  # background Canvas sync
+CANVAS_STALE = timedelta(minutes=15)  # on startup, sync if the last one is older than this
 
 
 def render_task(task: Task, today: date) -> Text:
@@ -24,6 +30,8 @@ def render_task(task: Task, today: date) -> Text:
         line.append("   ")
     style = "dim strike" if task.done else ("dim" if task.priority == "low" else "")
     line.append(task.text, style=style)
+    if task.source:
+        line.append("  ◆Canvas", style="dim cyan")
     if task.due:
         overdue = not task.done and task.due < today
         label = "today" if task.due == today else task.due.strftime("%b %d")
@@ -86,6 +94,8 @@ class TaskPanel(ToolbarHost, Vertical):
         Binding("p", "cycle_priority", "Priority"),
         Binding("shift+up", "move(-1)", "Move up"),
         Binding("shift+down", "move(1)", "Move down"),
+        Binding("i", "canvas", "Canvas"),
+        Binding("o", "open_canvas", "Open in Canvas", show=False),
     ]
 
     DEFAULT_CSS = """
@@ -99,6 +109,8 @@ class TaskPanel(ToolbarHost, Vertical):
         self.day = day
         self.tasks: list[Task] = []
         self.editing: int | None = None
+        self.canvas_syncing = False
+        self.canvas_error = ""
 
     def compose(self) -> ComposeResult:
         yield Static(id="day-title")
@@ -111,6 +123,7 @@ class TaskPanel(ToolbarHost, Vertical):
             ("Down", "move(1)", "Move down (shift+down)", "↓"),
             ("Delete", "delete", "Delete selected task (d)", "Del"),
             ("Review", "weekly_review", "Weekly review: Claude sums up your week and plans the next one", "Rev"),
+            ("Canvas", "canvas", "Canvas: assignments from your professors (i). o opens the selected one in Canvas", "Cv"),
         )
         yield Input(placeholder="Add a task…  (!high / !low, due:tomorrow) then Enter", id="new-task")
         yield ListView(id="tasks")
@@ -118,6 +131,8 @@ class TaskPanel(ToolbarHost, Vertical):
     async def on_mount(self) -> None:
         await self.reload()
         self.query_one(ListView).focus()
+        self.start_canvas_sync()
+        self.set_interval(CANVAS_EVERY.total_seconds(), lambda: self.start_canvas_sync(force=True))
 
     async def set_day(self, day: date) -> None:
         if day != self.day:
@@ -200,6 +215,66 @@ class TaskPanel(ToolbarHost, Vertical):
             event.stop()
 
     # ---- actions ----------------------------------------------------------
+
+    # ---- Canvas -----------------------------------------------------------
+
+    def start_canvas_sync(self, force: bool = False, on_done=None) -> None:
+        """Download Canvas assignments in the background (only if set up, and stale unless force)."""
+        settings = canvas.load_settings()
+        vault = self.store.dir.parent
+        if not settings.ready or self.canvas_syncing:
+            if on_done:
+                on_done()
+            return
+        last = canvas.load_snapshot(vault).synced_at
+        if not force and last and datetime.now() - last < CANVAS_STALE:
+            return
+        self.canvas_syncing = True
+        self._canvas_sync(vault, settings, on_done)
+
+    @work(thread=True, group="canvas-sync", exclusive=True)
+    def _canvas_sync(self, vault, settings, on_done) -> None:
+        try:
+            result, error = canvas.sync(vault, settings), ""
+        except canvas.CanvasError as err:
+            result, error = None, str(err)
+        except Exception as err:  # never let a sync problem crash the app
+            result, error = None, f"{err.__class__.__name__}: {err}"
+        self.app.call_from_thread(self._canvas_synced, result, error, on_done)
+
+    async def _canvas_synced(self, result, error: str, on_done) -> None:
+        self.canvas_syncing = False
+        self.canvas_error = error
+        if error:
+            self.app.notify(f"Canvas: {error}", severity="warning", timeout=8)
+        elif result and (result.added or result.ticked):
+            parts = []
+            if result.added:
+                parts.append(f"added {len(result.added)} task{'s' * (len(result.added) != 1)}")
+            if result.ticked:
+                parts.append(f"ticked {len(result.ticked)} submitted")
+            self.app.notify("Canvas: " + ", ".join(parts), timeout=6)
+        if result:
+            self.app.refresh_views() if hasattr(self.app, "refresh_views") else await self.reload()
+        if on_done:
+            try:
+                on_done()
+            except Exception:
+                pass  # the window that asked may have closed
+
+    def action_canvas(self) -> None:
+        from selforg.screens.canvas import CanvasDialog
+        self.app.push_screen(CanvasDialog(self))
+
+    def action_open_canvas(self) -> None:
+        i = self._selected()
+        if i is None or not self.tasks[i].source:
+            self.app.notify("That task isn't from Canvas.")
+            return
+        if url := canvas.find_url(self.store.dir.parent, self.tasks[i].source):
+            webbrowser.open(url)
+        else:
+            self.app.notify("No Canvas link for that task (sync again).")
 
     def action_weekly_review(self) -> None:
         self.app.action_weekly_review()

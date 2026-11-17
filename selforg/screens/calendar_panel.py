@@ -15,7 +15,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, ContentSwitcher, Input, Label, ListItem, ListView, Select, Static
 
 from selforg.core.events import EVENT_COLORS, REPEATS, CalendarStore, Event, EventError, make_event
-from selforg.core import calendar_sync, state
+from selforg.core import calendar_sync, canvas, state
 from textual import work
 from selforg.core.tasks import TaskStore
 from selforg.screens.calendar_timegrid import (
@@ -29,6 +29,7 @@ from selforg.screens.toolbar import Toolbar, ToolbarHost
 WEEK_START = pycal.SUNDAY  # change to pycal.MONDAY for Monday-first weeks
 VIEWS = ("day", "week", "month")
 TASK_FEED = "__task__"  # marks pseudo-events made from task due dates
+CANVAS_FEED = "__canvas__"  # marks pseudo-events made from Canvas assignments
 SYNC_EVERY = timedelta(minutes=30)  # background refresh of subscribed calendars
 SYNC_STALE = timedelta(minutes=15)  # on startup, re-download if older than this
 
@@ -503,7 +504,19 @@ class CalendarPanel(ToolbarHost, Vertical):
         for due, tasks in self.task_store.open_due().items():
             if due in wanted:
                 for task in tasks:
-                    by_day.setdefault(due, []).insert(0, Event(due, f"⚑ Due: {task.text}", color="red", feed=TASK_FEED))
+                    if not task.source:  # Canvas tasks are shown by their Canvas entry below
+                        by_day.setdefault(due, []).insert(0, Event(due, f"⚑ Due: {task.text}", color="red", feed=TASK_FEED))
+        # Canvas assignments (read-only), from the last sync.
+        self.canvas_keys = getattr(self, "canvas_keys", {})
+        for item in canvas.load_snapshot(self.store.dir.parent).items:
+            if (day := item.due_day) in wanted:
+                dt = item.due_dt
+                clock = f" · {dt:%I:%M %p}".replace(" 0", " ") if (dt.hour, dt.minute) != (0, 0) else ""
+                mark = "✓" if item.done else "◆"
+                title = f"{mark} {item.task_text()}{clock}"
+                color = "green" if item.done else ("red" if item.status == "missing" else "orange")
+                self.canvas_keys[(day, title)] = item.key
+                by_day.setdefault(day, []).insert(0, Event(day, title, color=color, feed=CANVAS_FEED))
         return by_day
 
     async def refresh_time_view(self) -> None:
@@ -664,6 +677,15 @@ class CalendarPanel(ToolbarHost, Vertical):
             self.app.notify(f"{old.title.removeprefix('⚑ ')}. It's a task: edit it in the task list "
                             "(press e on it, or change its due:)", timeout=5)
             return
+        if old.feed == CANVAS_FEED:
+            from selforg.screens.calendar_feeds import EventInfoDialog
+            key = getattr(self, "canvas_keys", {}).get((old.day, old.title), "")
+            info = old
+            note = ("From Canvas. It's read-only here: it updates on the next Canvas sync, and the task is "
+                    "ticked when you submit it.")
+            self.app.push_screen(EventInfoDialog(info, "Canvas", note=note,
+                                                 url=canvas.find_url(self.store.dir.parent, key)))
+            return
         if old.feed:  # from Google / Outlook: show details instead of editing
             from selforg.screens.calendar_feeds import EventInfoDialog
             self.app.push_screen(EventInfoDialog(old, self.feed_name(old.feed)))
@@ -687,6 +709,9 @@ class CalendarPanel(ToolbarHost, Vertical):
     def _delete(self, event: Event) -> None:
         if event.feed == TASK_FEED:
             self.app.notify("That's a task's due date. Mark the task done or change its due date in the task list.")
+            return
+        if event.feed == CANVAS_FEED:
+            self.app.notify("That's a Canvas assignment. It's read-only here.", severity="warning")
             return
         if event.feed:
             self.app.notify(f"That event is from {self.feed_name(event.feed)}. Delete it in Google / Outlook.",

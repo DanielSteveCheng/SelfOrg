@@ -209,12 +209,13 @@ class EventInfoDialog(ModalScreen):
                                  border: thick $accent; background: $surface; }
     EventInfoDialog #info-note { color: $text-muted; margin-top: 1; }
     EventInfoDialog .buttons { height: auto; margin-top: 1; align-horizontal: right; }
+    EventInfoDialog .buttons Button { margin-left: 1; }
     """
     BINDINGS = [Binding("escape,enter", "close", "Close")]
 
-    def __init__(self, event: Event, feed_name: str):
+    def __init__(self, event: Event, feed_name: str, note: str = "", url: str = ""):
         super().__init__()
-        self.event_item, self.feed_name = event, feed_name
+        self.event_item, self.feed_name, self.note, self.url = event, feed_name, note, url
 
     def compose(self) -> ComposeResult:
         e = self.event_item
@@ -225,14 +226,19 @@ class EventInfoDialog(ModalScreen):
             lines.append(f"@ {e.location}\n", style="dim")
         with Vertical():
             yield Static(lines)
-            yield Static(f"From your subscribed calendar [b]{self.feed_name}[/b]. It's read-only here: "
+            yield Static(self.note or f"From your subscribed calendar [b]{self.feed_name}[/b]. It's read-only here: "
                          "to change it, edit it in Google Calendar / Outlook, and it updates on the next sync.",
                          id="info-note")
             with Horizontal(classes="buttons"):
+                if self.url:
+                    yield Button(f"Open in {self.feed_name}", id="open")
                 yield Button("OK", id="ok", variant="primary")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
+        if event.button.id == "open":
+            import webbrowser
+            webbrowser.open(self.url)
         self.dismiss(None)
 
     def action_close(self) -> None:

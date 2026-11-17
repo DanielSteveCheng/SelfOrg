@@ -104,6 +104,15 @@ Batch done 2026-11-13:
   weekly meetings, tasks 3 days before due, grade categories and a summary note; skips duplicates) and
   `screens/syllabus.py` (FilePickerDialog → SyllabusReviewDialog with a SelectionList).
 
+Canvas (done 2026-11-17): `core/canvas.py` reads `GET /api/v1/planner/items` (personal access token, Link-header
+paging; docs at developerdocs.instructure.com/services/canvas). The URL and token live in `~/.selforg/canvas.json`
+(per machine, **never in the vault**; `tests/conftest.py` redirects `canvas.SETTINGS_PATH`). `<vault>/_canvas/items.json`
+holds the snapshot and the `added` keys. `apply_items` adds unfinished items due within `LEAD_DAYS` to today's list
+once (`Task.source`, serialized as a `canvas:<type>-<id>` token) and ticks them when submitted. `CalendarPanel` shows
+snapshot items as `CANVAS_FEED` pseudo-events and skips the ⚑ entry for tasks with a source. The sync worker,
+the Canvas button and `i`/`o` are in `TaskPanel`, and the window is `screens/canvas.py`. Tests pass a fake `fetch` (or
+monkeypatch `canvas.fetch_json`).
+
 **Planned: phone access** (user asked for a plan, 2026-11-13; not built). Recommended design: a "Phone mode" in the app
 (like the 3D view's local server) serving a mobile web app on the home network. Pair by scanning a QR code with a
 one-time code, which sets a long-lived token cookie. Phase 1: Today (tasks: tick and add), an agenda (own + Google/Outlook

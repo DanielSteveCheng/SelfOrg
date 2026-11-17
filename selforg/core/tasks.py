@@ -27,6 +27,7 @@ class Task:
     done: bool = False
     priority: str = "normal"
     due: date | None = None
+    source: str = ""  # where it came from, e.g. a Canvas item key (stored as "canvas:<key>")
 
     def body(self) -> str:
         """Task text plus tokens, without the checkbox (used for editing)."""
@@ -35,6 +36,8 @@ class Task:
             parts.append(f"!{self.priority}")
         if self.due:
             parts.append(f"due:{self.due.isoformat()}")
+        if self.source:
+            parts.append(f"canvas:{self.source}")
         return " ".join(parts)
 
     def to_line(self) -> str:
@@ -63,6 +66,8 @@ def parse_text(raw: str, ref: date | None = None) -> Task:
             task.priority = tok[1:].lower()
         elif tok.lower().startswith("due:") and (d := _parse_due(tok[4:], ref)):
             task.due = d
+        elif tok.lower().startswith("canvas:") and len(tok) > 7:
+            task.source = tok[7:]
         else:
             words.append(tok)
     task.text = " ".join(words)

@@ -201,7 +201,7 @@ such as `"35.78,-78.64"`.
 | Click `[ ]` | Mark done / not done |
 | Click a task | Select it |
 | Double-click a task | Edit it |
-| Toolbar | Add · Done · Edit · Priority · Up · Down · Delete · **Review** (weekly review, see below). In a narrow window the buttons switch to short labels such as `+`, `✓` and `↑`. |
+| Toolbar | Add · Done · Edit · Priority · Up · Down · Delete · **Review** (weekly review, see below) · **Canvas** (see below). In a narrow window the buttons switch to short labels such as `+`, `✓` and `↑`. |
 
 | Key | Action |
 |---|---|
@@ -214,6 +214,8 @@ such as `"35.78,-78.64"`.
 | `d` | Delete the selected task |
 | `p` | Change priority: normal → low → high → normal |
 | `Shift+↑` / `Shift+↓` | Move the task up / down |
+| `i` | Open the **Canvas** window |
+| `o` | Open the selected Canvas task in your browser |
 
 **Task syntax.** Type these anywhere in a task:
 
@@ -233,6 +235,35 @@ recent earlier day are copied into it. The old day's file is left unchanged as h
 calendar on that day as a red **⚑ Due: …** item (all-day), even if the task sits on another
 day's list. Carried-over copies count once. It disappears when you tick the task done.
 Clicking it jumps to that day; edit the task itself in the task list.
+
+**Canvas (assignments from your professors).** SelfOrg can read your Canvas To Do list
+(the same list as the Canvas planner) and turn it into tasks. It only reads: nothing is
+ever sent or submitted to Canvas.
+
+*Set up once per computer:*
+1. In Canvas, open **Account → Settings**, scroll to **Approved Integrations** and click
+   **+ New Access Token**. Name it "SelfOrg", leave the expiry blank (or pick a date), and
+   copy the token. If you don't see the button, your school has turned tokens off.
+2. In SelfOrg, click **Canvas** on the task list (or press `i`). Enter your Canvas address
+   (the one in your browser, e.g. `school.instructure.com`) and paste the token.
+3. Click **Save & sync**.
+
+The token is stored only on this computer, in `~/.selforg/canvas.json`, never in the
+synced vault. On your laptop, paste it again (or make a second token).
+
+*What happens:*
+- Every unfinished assignment, quiz or discussion due in the **next 7 days**, or already
+  overdue, is added to **today's task list** once, as e.g. `CS 201: HW 3` with its due
+  date and a `◆Canvas` mark. Assignments Canvas flags as **missing** get high priority.
+- When you submit it (or it's graded, excused, or marked done in Canvas), the task is
+  **ticked automatically** on the next sync.
+- If you delete a Canvas task, it isn't added again.
+- The **calendar** shows every Canvas item on its due date: orange ◆ for to do, red for
+  missing, green ✓ for done. Click one to see it, with an **Open in Canvas** button.
+- It syncs when SelfOrg starts and every 30 minutes. **Sync now** in the Canvas window
+  does it right away. That window also lists everything coming up; double-click a row,
+  or press Enter, to open it in Canvas.
+- **Disconnect** forgets the token on this computer. Your tasks stay.
 
 **Weekly review.** Click **Review** on the task list. Claude looks at your week:
 - tasks done, overdue and due soon
@@ -791,6 +822,7 @@ SelfOrg Vault/
   _calendar/
     2026-11.md         # one file per month of one-off events
     recurring.md       # repeating events (one line per series)
+  _canvas/items.json   # the last Canvas download (no token in here)
   _watchlist.md        # your stock tickers, one per line
   .trash/              # deleted notes and folders (safe to empty by hand)
   Classes/
@@ -1113,7 +1145,8 @@ developing, run `pip install textual-dev` and then `textual run --dev selforg.ap
 9. ✅ **Ask your notes** (Ask tab)
 10. ✅ Syllabus import · task due dates on the calendar · notifications · weekly review ·
     tags · note export (Word / PDF / web) · grade tracker
-11. **Phone access** *(planned)*: see the plan in CLAUDE.md
+11. ✅ **Canvas**: assignments become tasks, auto-ticked when submitted, shown on the calendar
+12. **Phone access** *(planned)*: see the plan in CLAUDE.md
 
 ---
 
@@ -1135,6 +1168,8 @@ developing, run `pip install textual-dev` and then `textual run --dev selforg.ap
 | No notifications appear | Check `notifications = true` in the settings, and that Windows notifications aren't turned off for "Windows PowerShell" (Settings → System → Notifications). SelfOrg must be running. |
 | Export to PDF isn't offered | It needs Microsoft Edge or Google Chrome. Export a web page and print it to PDF from the browser instead. |
 | A syllabus import put something on the wrong date | Edit or delete that event or task as usual. Next time, untick it in the checklist before importing. |
+| Canvas says the token was rejected | It expired or was deleted. Make a new one (Canvas → Account → Settings → **+ New Access Token**) and paste it into the Canvas window. |
+| Canvas says "refused access (403)" | Your school blocks personal access tokens. Use the Canvas **Calendar Feed** link instead: in Canvas, open Calendar and click **Calendar Feed**. Then add it under **Calendars → + Add calendar**. You get due dates on the calendar, but no auto-ticking. |
 | Stocks show `offline` | No internet, or Yahoo Finance is blocked on your network. Press Refresh once you're back online. |
 | Weather shows the wrong city | Set `weather_location` in the settings file (see [Greeting, weather and radar](#greeting-weather-and-radar-top-left)) |
 | Radar doesn't appear | Press `w`, since it may be hidden. In a small window it hides itself, so enlarge the window to about 125×34. If it says "Radar unavailable", you're offline; it retries every 10 minutes. |
