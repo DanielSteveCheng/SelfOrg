@@ -449,6 +449,12 @@ You can edit it straight away, and it **autosaves** one second after you stop ty
 Rename and Delete act on the item highlighted in the tree. If nothing is highlighted,
 they act on the open note.
 
+**Top level and moving (desktop app).** Click the empty space below the tree (or press `Esc`
+in it) to highlight nothing; + Note and + Folder then create at the vault's top level. **Drag**
+a note or folder onto a folder to move it there, onto a note to move it next to that note, or
+onto the empty space to move it to the top level. Hovering over a closed folder opens it, and the
+toast has **Undo**. From the keyboard, Rename/Move does the same.
+
 **Formatting.** The editor works like a normal word processor. Use the formatting bar
 above the note (↶ Undo, ↷ Redo, **B**, *I*, • List, 1. List, → Indent, ← Outdent, Heading, Live) or these keys:
 
@@ -903,7 +909,9 @@ What's different from the terminal app:
     a ⚑ due date jumps to its day.
   - **Tab** moves between events, and **Enter** / **e** / **d** work on the focused one.
   - Deleting a task shows **Undo** for a few seconds.
-  - The weather animations are still terminal-only.
+  - The weather animation plays in the greeting card, scaled to fill it. It's the same scenes as the
+    terminal, and your own files in `_animations/` work too. In dev mode (`npm run dev`), click it to
+    preview every scene.
 - **Notes:**
   - The editor is a real text editor with the same Obsidian-style live preview, and **Ctrl+I**
     works for italic (Ctrl+T still does too).

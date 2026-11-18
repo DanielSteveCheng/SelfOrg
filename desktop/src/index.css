@@ -238,3 +238,8 @@ body {
   font-family: var(--so-font-mono); font-size: 0.85em; color: var(--so-accent); cursor: pointer;
 }
 .cm-lp-time:hover { text-decoration: underline; }
+
+/* Weather scene: transparent on the dark theme; a small night-sky backdrop on the light theme,
+   since the built-in scenes are drawn for a dark background (white stars, light clouds). */
+.so-anim { min-height: 4.5rem; }
+:root[data-theme="light"] .so-anim { background: #141a26; }

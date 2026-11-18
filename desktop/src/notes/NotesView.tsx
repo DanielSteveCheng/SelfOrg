@@ -204,10 +204,27 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
 
   /** Rename / Delete act on the highlighted item, or the open note if nothing is highlighted. */
   const target = () => selected ?? note?.path ?? null;
+  /** New notes and folders go in the highlighted folder (or next to the highlighted note);
+   * with nothing highlighted (click the empty space below the tree, or Esc) at the top level. */
   const folderForNew = () => {
     const t = selected ? findNode(nodes, selected) : null;
-    if (!t) return note ? parentOf(note.path) : "";
+    if (!t) return "";
     return t.type === "folder" ? t.path : parentOf(t.path);
+  };
+
+  /** Rename or move `from` to `to` (relative to the vault), keeping the open note open. */
+  const move = async (from: string, to: string) => {
+    await saveNow();
+    const { path } = await api.post<{ path: string }>("/notes/rename", { path: from, new_path: to });
+    await loadTree();
+    setSelected(path);
+    expandTo(path);
+    const n = noteRef.current;
+    if (n && (n.path === from || n.path.startsWith(from + "/"))) {
+      const moved = path + n.path.slice(from.length);
+      setNote({ ...n, path: moved, name: moved.split("/").pop()! });
+    }
+    return path;
   };
 
   const submitPrompt = async (p: Prompt, value: string) => {
@@ -222,16 +239,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
       expandTo(path + "/x");
       setSelected(path);
     } else if (p.target) {
-      await saveNow();
-      const { path } = await api.post<{ path: string }>("/notes/rename", { path: p.target, new_path: value });
-      await loadTree();
-      setSelected(path);
-      expandTo(path);
-      const n = noteRef.current;
-      if (n && (n.path === p.target || n.path.startsWith(p.target + "/"))) {
-        const moved = path + n.path.slice(p.target.length);
-        setNote({ ...n, path: moved, name: moved.split("/").pop()! });
-      }
+      await move(p.target, value);
     }
   };
 
@@ -550,6 +558,18 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
             else void desktop.openPath(vaultPath(n.path)); // not a note: open it with its app
           }}
           onKeyDown={treeKeys}
+          onDeselect={() => setSelected(null)}
+          onMove={async (from, folder) => {
+            const name = from.split("/").pop()!;
+            try {
+              const path = await move(from, folder ? `${folder}/${name}` : name);
+              toast(`Moved to ${path}`, {
+                action: { label: "Undo", run: async () => { await move(path, from).catch((e) => toast(errorText(e), { kind: "error" })); } },
+              });
+            } catch (e) {
+              toast(errorText(e), { kind: "error" });
+            }
+          }}
         />
       </Panel>
 
@@ -663,7 +683,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
       {prompt && (
         <PromptDialog
           title={prompt.kind === "note" ? "New note" : prompt.kind === "folder" ? "New folder" : "Rename or move"}
-          label={prompt.kind === "rename" ? "New path (relative to the vault)" : `Name${prompt.folder ? ` (in ${prompt.folder})` : ""}`}
+          label={prompt.kind === "rename" ? "New path (relative to the vault)" : `Name (in ${prompt.folder || "the top level"})`}
           hint={prompt.kind === "rename" ? "Change the folder part to move it, e.g. Classes/CS201/lec4" : prompt.kind === "note" ? "Type Sub/Name to create folders too." : undefined}
           initial={prompt.initial}
           okLabel={prompt.kind === "rename" ? "Rename" : "Create"}

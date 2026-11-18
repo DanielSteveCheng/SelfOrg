@@ -16,7 +16,6 @@ Decided 2026-11-17. Work is on the branch `desktop`.
 - Playwright tests (13) are in `desktop/tests/` (`npm test`). They use `--fake-network`, which
   also stubs Claude with instant fixed answers.
 - **Next:** Phase 5 (settings page, packaging). Then:
-  - weather animations for the desktop
   - drag-to-move events
 
 ## How it fits together (as built)

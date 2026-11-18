@@ -552,3 +552,30 @@ def test_import_ics_file_route(client, vault, tmp_path):
     assert lec["kind"] == "feed" and not lec["editable"] and lec["start"] == "14:00"  # read-only, like subscriptions
     (tmp_path / "notes.txt").write_text("x")
     assert client.post("/calendar/feeds/import", json={"path": str(tmp_path / "notes.txt")}).status_code == 400
+
+
+def test_weather_animation(client, vault):
+    a = client.get("/weather/animation", params={"code": 95, "cols": 30, "rows": 6}).json()
+    assert a["kind"] == "text" and a["condition"] == "thunderstorm" and not a["custom"]
+    assert len(a["frames"]) == len(a["delays"]) > 1
+    first = a["frames"][0]
+    assert len(first) == 6 and all(sum(len(r[0]) for r in line) <= 30 for line in first)  # fills the box
+    assert any(r[1] == "#545d68" for line in first for r in line)  # storm clouds keep their color
+    assert (vault / "_animations" / "README.md").exists()  # the how-to for your own files
+    assert client.get("/weather/animation", params={"code": 0, "is_day": False}).json()["condition"] == "clear-night"
+
+    # Your own text file wins (and covers its fallbacks: rain.txt also covers drizzle).
+    (vault / "_animations" / "rain.txt").write_text("# fps: 2\n[#ff0000]~~[/] wet\n---\n[bold]~~[/] wet\n", encoding="utf-8")
+    r = client.get("/weather/animation", params={"code": 53}).json()
+    assert r["custom"] and r["delays"] == [0.5, 0.5]
+    assert r["frames"][0] == [[["~~", "#ff0000", False], [" wet", None, False]]]
+    assert r["frames"][1][0][0] == ["~~", None, True]
+
+    # An image is served as-is (it animates in the app).
+    from PIL import Image
+    Image.new("RGB", (4, 4)).save(vault / "_animations" / "snow.gif")
+    r = client.get("/weather/animation", params={"code": 71}).json()
+    assert r == {"kind": "image", "condition": "snow", "file": "snow.gif"}
+    img = client.get("/weather/animation/file", params={"name": "snow.gif"})
+    assert img.status_code == 200 and img.headers["content-type"] == "image/gif"
+    assert client.get("/weather/animation/file", params={"name": "../_grades.json"}).status_code == 404

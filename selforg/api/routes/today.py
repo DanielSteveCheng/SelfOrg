@@ -13,7 +13,8 @@ from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
 from selforg.api.convert import iso
-from selforg.core import canvas, canvas_grades, radar, stocks, weather
+from selforg.core import animations, canvas, canvas_grades, radar, stocks, weather
+from fastapi.responses import FileResponse
 
 router = APIRouter(tags=["today"])
 
@@ -159,3 +160,58 @@ def radar_png(lat: float, lon: float, size: int = 512) -> Response:
                              "X-Radar-Attribution": radar.ATTRIBUTION.replace("·", "|"),
                              "Access-Control-Expose-Headers": "X-Radar-Time, X-Radar-Attribution",
                              "Cache-Control": "no-store"})
+
+
+# ---- weather animation (the little scene by the greeting) --------------------------------
+
+ANIMATIONS_DIR = "_animations"  # your own files: <condition>.gif|webp|png|txt (see the README there)
+
+
+def _runs(markup: str) -> list[list[list]]:
+    """Rich markup (the TUI's format) -> lines of [text, "#rrggbb" or null, bold] runs."""
+    from rich.console import Console
+    from rich.text import Text
+
+    console = Console(color_system="truecolor", force_terminal=True, width=10_000)
+    out = []
+    for line in Text.from_markup(markup).split("\n", allow_blank=True):
+        runs = []
+        for seg in line.render(console):
+            if not seg.text or seg.text == "\n":
+                continue
+            style = seg.style
+            color = style.color.get_truecolor().hex if style and style.color else None
+            bold = bool(style and style.bold)
+            if runs and runs[-1][1] == color and runs[-1][2] == bold:
+                runs[-1][0] += seg.text
+            else:
+                runs.append([seg.text, color, bold])
+        out.append(runs)
+    return out
+
+
+@router.get("/weather/animation")
+def weather_animation(cols: int = 40, rows: int = 6, condition: str = "", code: int | None = None,
+                      is_day: bool = True, ctx: Context = Depends(get_ctx)) -> dict:
+    """The scene for the weather (or a named condition), like the TUI's: your file from
+    <vault>/_animations/ if there is one (with fallbacks, e.g. rain.gif also covers drizzle),
+    else the built-in scene drawn to fill cols x rows character cells.
+    Text: {kind: "text", frames: [lines of runs], delays, background}. Image: {kind: "image", file}."""
+    name = condition if condition in animations.CONDITIONS else animations.condition_for(code, is_day)
+    user_dir = ctx.root / ANIMATIONS_DIR
+    animations.ensure_user_dir(user_dir)  # creates the folder with a how-to README the first time
+    path = animations.find_animation(name, user_dir)
+    if path is not None and path.suffix.lower() in animations.IMAGE_EXTS:
+        return {"kind": "image", "condition": name, "file": path.name}
+    anim = animations.load_text(path, name) if path else animations.builtin(name, max(12, min(cols, 200)), max(3, min(rows, 40)))
+    return {"kind": "text", "condition": name, "custom": path is not None, "background": anim.background,
+            "delays": anim.delays, "frames": [_runs(f) for f in anim.text_frames]}
+
+
+@router.get("/weather/animation/file")
+def weather_animation_file(name: str, ctx: Context = Depends(get_ctx)) -> FileResponse:
+    """One of your animation images (GIF / WebP / PNG animate in the app as they are)."""
+    file = (ctx.root / ANIMATIONS_DIR / name).resolve()
+    if file.parent != (ctx.root / ANIMATIONS_DIR).resolve() or file.suffix.lower() not in animations.IMAGE_EXTS or not file.is_file():
+        raise HTTPException(404, "No such animation")
+    return FileResponse(file, media_type={".gif": "image/gif", ".webp": "image/webp", ".png": "image/png"}[file.suffix.lower()])

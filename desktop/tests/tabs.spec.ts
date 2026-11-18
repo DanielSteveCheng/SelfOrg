@@ -81,10 +81,14 @@ test("grades: class, category and score from the keyboard", async () => {
   const { page } = s;
   await page.keyboard.press("7");
   await page.keyboard.press("n");
+  await expect(page.getByRole("dialog").getByRole("textbox").first()).toBeFocused();
   await page.keyboard.type("CS201");
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("option", { name: /CS201/ })).toBeVisible();
   await page.getByRole("listbox", { name: "Classes" }).focus();
   await page.keyboard.press("c");
+  await expect(page.getByRole("dialog").getByRole("textbox").first()).toBeFocused();
   await page.keyboard.type("Exams");
   await page.keyboard.press("Tab");
   await page.keyboard.type("100");

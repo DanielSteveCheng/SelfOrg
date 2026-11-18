@@ -4,6 +4,7 @@ import { api, blobUrl, desktop, errorText } from "../api";
 import { useApp } from "../context";
 import type { Weather } from "../types";
 import { useInterval } from "../util";
+import WeatherAnimation from "./WeatherAnimation";
 
 // (start hour, greeting, subtitle): the latest entry whose start <= hour wins (same as the TUI).
 const PERIODS: [number, string, string][] = [
@@ -64,11 +65,15 @@ export default function Greeting({ showRadar, active }: { showRadar: boolean; ac
 
   return (
     <header className="flex items-stretch gap-3">
-      <div className="flex min-w-0 flex-1 flex-col justify-center rounded-panel border border-line bg-panel px-5 py-3">
-        <h1 className="truncate text-2xl font-semibold">{title}</h1>
-        <p className="text-muted">
-          {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · {period[2]}
-        </p>
+      <div className="flex min-w-0 flex-1 items-center gap-4 rounded-panel border border-line bg-panel px-5 py-3">
+        <div className="min-w-0 shrink-0">
+          <h1 className="truncate text-2xl font-semibold">{title}</h1>
+          <p className="text-muted">
+            {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · {period[2]}
+          </p>
+        </div>
+        {/* The weather scene fills the rest of the card (the TUI's weather animation). */}
+        <WeatherAnimation code={weather?.error ? null : weather?.code ?? null} isDay={weather?.is_day ?? true} active={active} />
       </div>
 
       <button

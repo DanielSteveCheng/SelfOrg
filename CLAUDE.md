@@ -46,7 +46,9 @@ tools. README.md is the user-facing manual.
 - Weather animations: `core/animations.py` looks for the user's files in `<vault>/_animations/`
   (`<condition>.gif|webp|png|txt`, searched along the fallback chain); otherwise `core/builtin_animations.py`
   draws the scene live at the widget's size, so it fills the box. Built-in scenes keep a transparent background.
-  README "Weather animations" is the user-facing guide; keep it in sync.
+  README "Weather animations" is the user-facing guide; keep it in sync. The desktop app gets the same scenes from
+  `GET /weather/animation` (Rich markup converted to `[text, color, bold]` runs; user images via `/weather/animation/file`)
+  and draws them in `today/WeatherAnimation.tsx`, with the font scaled so about 6 rows fill the greeting card.
 - Per-machine UI state, such as whether the radar is shown, lives in `~/.selforg/state.json` (`core/state.py`).
   Never rewrite config.toml from the UI.
 - Google/Outlook calendar sync (read-only) is done: `core/calendar_sync.py` (icalendar + recurring-ical-events +

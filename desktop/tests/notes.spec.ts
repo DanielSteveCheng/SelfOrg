@@ -124,3 +124,32 @@ test("trash window restores; preview renders the note", async () => {
   await page.keyboard.press("r");
   await expect.poll(() => fs.existsSync(path.join(s.vault, "CS201/lec1.md"))).toBe(true);
 });
+
+test("click the empty space for the top level; drag and drop moves notes and folders", async () => {
+  const { page } = s;
+  const tree = page.getByRole("tree", { name: "Notes" });
+  const exists = (p: string) => fs.existsSync(path.join(s.vault, p));
+  await page.getByRole("treeitem", { name: "CS201" }).click();
+  await page.getByRole("treeitem", { name: "lec1" }).click();
+  await expect(editor()).toContainText("Lecture 1");
+  // Clicking below the items deselects, so a new folder goes in the top level.
+  const box = (await tree.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 10);
+  await expect(page.getByRole("treeitem", { name: "lec1" })).toHaveAttribute("aria-selected", "false");
+  await page.getByTitle("New folder (f)").click();
+  const dialog = page.getByRole("dialog", { name: "New folder" });
+  await expect(dialog).toContainText("the top level");
+  await dialog.getByRole("textbox").fill("Archive");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => exists("Archive")).toBe(true);
+
+  // Drag the note into Archive, then the CS201 folder into Archive too.
+  await page.getByRole("treeitem", { name: "lec1" }).dragTo(page.getByRole("treeitem", { name: "Archive" }));
+  await expect.poll(() => exists("Archive/lec1.md")).toBe(true);
+  expect(exists("CS201/lec1.md")).toBe(false);
+  await page.getByRole("treeitem", { name: "CS201" }).dragTo(page.getByRole("treeitem", { name: "Archive" }));
+  await expect.poll(() => exists("Archive/CS201")).toBe(true);
+  // And the note back out to the top level, by dropping it on the empty space.
+  await page.getByRole("treeitem", { name: "lec1" }).dragTo(tree, { targetPosition: { x: box.width / 2, y: box.height - 10 } });
+  await expect.poll(() => exists("lec1.md")).toBe(true);
+});

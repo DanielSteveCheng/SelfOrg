@@ -74,6 +74,12 @@ test("create an event from the keyboard and see it on the calendar", async () =>
 
 test("tabs, views, weather and theme", async () => {
   await expect(page.getByText("Testville")).toBeVisible(); // fake weather
+
+  // The weather scene (fake weather: partly cloudy, day) fills the greeting card and animates.
+  const scene = page.locator(".so-anim pre");
+  await expect(scene).toContainText(/[●~()]/); // the sun and clouds, drawn in characters
+  const first = await scene.textContent();
+  await expect.poll(() => scene.textContent(), { timeout: 5000 }).not.toBe(first);
   await expect(page.getByRole("option", { name: /SPY/ })).toBeVisible(); // default watchlist, fake quotes
 
   // The month view fits its box with no scroll bar, even after the header finishes loading.

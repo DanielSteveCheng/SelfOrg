@@ -21,6 +21,8 @@ declare global {
 
 let base = "";
 let token = "";
+/** Started with --dev: extra testing tools (e.g. previewing every weather animation). */
+export let devMode = false;
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -32,6 +34,7 @@ export async function initApi(): Promise<void> {
   if (window.selforg) {
     const info = await window.selforg.apiInfo();
     ({ base, token } = info);
+    devMode = info.dev;
     return;
   }
   const params = new URLSearchParams(location.search);
