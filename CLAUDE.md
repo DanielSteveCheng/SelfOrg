@@ -1,7 +1,10 @@
 # SelfOrg
 
-A Textual (Python) TUI for daily tasks, a Markdown notes vault, and Claude-powered study
-tools. README.md is the user-facing manual.
+A desktop app (Electron + React in `desktop/`, over a local Python engine: `selforg/api` on `selforg/core`)
+for daily tasks, a Markdown notes vault, and Claude-powered study tools. The original Textual TUI
+(`selforg/app.py`, `selforg/screens/`) still works but is secondary (see Roadmap → Priority).
+README.md is the user-facing manual. Plans: `docs/desktop-plan.md`, `docs/packaging-plan.md` (installer +
+auto-updates, next), `docs/mobile-plan.md`.
 
 ## Commands
 - Run: `.venv/Scripts/python -m selforg` (add `--vault <tmp dir>` to avoid touching the real vault).

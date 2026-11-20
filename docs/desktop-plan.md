@@ -21,7 +21,8 @@ Decided 2026-11-17. Work is on the branch `desktop`.
   stay in state.json. Frameless window: `frame: false`, the tab bar is the drag region (`.so-titlebar`;
   overlays are `no-drag`), custom buttons via the preload's `windowControls`. Ask moved into Notes
   (tabs are now 1–6). Stocks: `POST /stocks/import` reads a Fidelity positions .csv (`stocks.symbols_from_positions`).
-- **Next:** Phase 5 part 2 (packaging). Then:
+- **Next:** Phase 5 part 2 (packaging: see `docs/packaging-plan.md`; embeddable Python instead of
+  PyInstaller, electron-updater from a public releases-only repo). Then:
   - drag-to-move events
 
 ## How it fits together (as built)
