@@ -154,7 +154,7 @@ def apply(vault_root: Path, found: list[CanvasCourse], chosen: set[int],
         name = (names.get(cc.id) or link.get("name") or cc.name).strip() or cc.name
         course = next((c for c in courses if c.name.casefold() == name.casefold()), None)
         if course is None:
-            course = grades.Course(name, [], "A")
+            course = grades.Course(name, [], "A", grades.current_term(courses))
             courses.append(course)
             counts["new"] += 1
         replaced = {n.casefold() for n in link.get("categories", [])} | {c.name.casefold() for c in cc.categories}
@@ -171,7 +171,9 @@ def apply(vault_root: Path, found: list[CanvasCourse], chosen: set[int],
 
 def sync_linked(vault_root: Path, settings: canvas.Settings, fetch=None) -> dict[str, int]:
     """Refresh every linked course (used by the regular Canvas sync)."""
-    links = load_links(vault_root)
+    # Classes in an archived term stay as they ended (un-archive the term to sync them again).
+    archived = {c.name.casefold() for c in grades.load(vault_root) if c.archived}
+    links = {k: v for k, v in load_links(vault_root).items() if str(v.get("name", "")).casefold() not in archived}
     if not links:
         return {"courses": 0, "new": 0, "scores": 0}
     found, _ = fetch_courses(settings, {int(k) for k in links}, fetch)

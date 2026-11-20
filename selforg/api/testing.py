@@ -26,6 +26,12 @@ def install() -> None:
 
 def fake_claude(prompt: str, *, stdin: str, system_prompt: str, model: str = "sonnet", json_schema=None, **_):
     """Instant, fixed answers: a 2-card deck for schemas, otherwise a small Markdown note."""
+    if json_schema is not None and "change_search" in json_schema.get("properties", {}):  # Ask
+        if "search everything" in stdin.rsplit("Question:", 1)[-1].lower():  # the student asks to widen it
+            return claude.ClaudeResult("", structured={"answer": "Searching everything.", "change_search": True,
+                                                       "search_folders": []})
+        return claude.ClaudeResult("", structured={"answer": "From your notes: a **tidy** point [1].",
+                                                   "change_search": False})
     if json_schema is not None:
         return claude.ClaudeResult("", structured={"title": "Test deck", "cards": [
             {"front": "What is a test?", "back": "A check."}, {"front": "Fake?", "back": "Yes."}]})

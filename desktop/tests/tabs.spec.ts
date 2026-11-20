@@ -1,4 +1,4 @@
-// Study, Learn, Ask, Grades and Map, through the real app (Claude is the instant fake).
+// Study, Learn, Ask (in Notes), Grades and Map, through the real app (Claude is the instant fake).
 import { expect, test } from "@playwright/test";
 import { type App, launch } from "./helpers";
 
@@ -57,29 +57,55 @@ test("learn: tick steps and talk to the tutor", async () => {
   await expect(tutor).not.toContainText("**");
 });
 
-test("ask: an answer with citations that open the note", async () => {
+test("ask: the chat bubble in Notes, citations, expand, search scope (also changed by Claude)", async () => {
   const { page } = s;
-  await page.keyboard.press("6");
+  await page.keyboard.press("2");
+  await page.getByRole("button", { name: "Ask your notes" }).click();
+  const chat = page.getByRole("region", { name: "Ask your notes" });
   await expect(page.getByRole("textbox", { name: "Question" })).toBeFocused();
+  await expect(chat).toContainText("Searching: All notes"); // no note open: everything
   await page.keyboard.type("What do mitochondria do?");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("A tidy point")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Ask your notes" }).locator("strong", { hasText: "tidy" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Ask your notes" })).not.toContainText("**");
+  await expect(chat.locator("strong", { hasText: "tidy" })).toBeVisible();
+  await expect(chat).not.toContainText("**");
+  await chat.getByText(/Sources \(1 cited\)/).click();
+  await expect(chat.getByRole("button", { name: /bio/ })).toBeVisible();
+  await chat.getByRole("button", { name: "[1]", exact: true }).click(); // opens next to the chat
+  await expect(page.getByRole("region", { name: "Note", exact: true })).toContainText("Mitochondria");
+  await expect(chat).toBeVisible();
+
+  // Expand to the whole tab (sources get their own panel); Esc goes back to the side.
+  await chat.getByRole("button", { name: "Expand" }).click();
   await expect(page.getByRole("region", { name: "Sources" })).toContainText("bio");
-  await page.getByRole("button", { name: "[1]", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Note" })).toContainText("Mitochondria");
-  await expect(page.locator(".cm-content")).toBeFocused(); // the citation put the cursor at the cited line
-  await page.keyboard.press("Escape"); // leave the editor (number keys type text there), then switch tabs
-  await page.keyboard.press("6");
-  await expect(page.getByRole("textbox", { name: "Question" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Note", exact: true })).toBeHidden();
+  await page.getByRole("textbox", { name: "Question" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Note", exact: true })).toBeVisible();
+
+  // ⋯ → Search in…: pick a folder.
+  await chat.getByRole("button", { name: "Ask options" }).click();
+  await page.getByRole("menuitem", { name: /Search in/ }).click();
+  const pick = page.getByRole("dialog", { name: "Search in" });
+  await pick.getByRole("checkbox", { name: "Learn" }).check();
+  await pick.getByRole("button", { name: "Search these" }).click();
+  await expect(chat).toContainText("Searching: Learn");
+  // Claude can change it too, when asked.
+  await page.getByRole("textbox", { name: "Question" }).fill("ok, search everything");
+  await page.keyboard.press("Enter");
+  await expect(chat).toContainText("Now searching: All notes");
+  await expect(chat).toContainText("Searching: All notes");
+
+  await page.getByRole("textbox", { name: "Question" }).focus();
   await page.keyboard.press("Control+s");
   await expect(page.getByText(/Saved as Ask\//)).toBeVisible();
+  await page.keyboard.press("Control+j"); // closes it; the bubble is back
+  await expect(chat).toBeHidden();
+  await expect(page.getByRole("button", { name: "Ask your notes" })).toBeVisible();
 });
 
 test("grades: class, category and score from the keyboard", async () => {
   const { page } = s;
-  await page.keyboard.press("7");
+  await page.keyboard.press("6");
   await page.keyboard.press("n");
   await expect(page.getByRole("dialog").getByRole("textbox").first()).toBeFocused();
   await page.keyboard.type("CS201");
@@ -115,14 +141,14 @@ test("map: find a node and open it", async () => {
   await page.keyboard.press("Enter");
   await expect(page.getByRole("region", { name: "Selected" })).toContainText("bio"); // its connection
   await page.getByRole("button", { name: "Open (Enter)" }).click();
-  await expect(page.getByRole("region", { name: "Note" })).toContainText("DNA holds the code");
+  await expect(page.getByRole("region", { name: "Note", exact: true })).toContainText("DNA holds the code");
 });
 
 test("grades: import a class from Canvas and keep it linked", async () => {
   await s.close(); // this test needs Canvas set up before start
   s = await launch({}, { "canvas.json": JSON.stringify({ url: "https://x.instructure.com", token: "t" }) });
   const { page } = s;
-  await page.keyboard.press("7");
+  await page.keyboard.press("6");
   await page.getByTitle("Import classes, weights and scores from Canvas (they stay in sync)").click();
   const dialog = page.getByRole("dialog", { name: "Grades from Canvas" });
   await expect(dialog).toContainText("Canvas: 87.2% (B+)");
@@ -195,4 +221,44 @@ test("study: the New dialog shows notes as a folder tree", async () => {
   await expect(tree.getByRole("treeitem")).toHaveText(["▾Classes", "▾CS201", "lec1"]);
   await lec.dblclick();
   await expect(page.getByRole("dialog", { name: "Make flashcards" })).toContainText("Classes/CS201/lec1.md");
+});
+
+test("grades: archive this semester, start a new one", async () => {
+  const { page } = s;
+  s.write("_grades.json", JSON.stringify([{ name: "Bio", categories: [] }, { name: "Chem", categories: [] }]));
+  await page.keyboard.press("6");
+  const list = page.getByRole("listbox", { name: "Classes" });
+  await expect(list.getByRole("option", { name: /Bio/ })).toBeVisible();
+  // Classes from before terms: archiving asks which term they were.
+  await list.getByRole("button", { name: "Archive" }).click();
+  const name = page.getByRole("dialog", { name: "Archive these classes" });
+  await name.getByRole("textbox").fill("Fall 2026");
+  await name.getByRole("button", { name: "Save" }).click();
+  await expect(list.getByRole("option")).toHaveCount(0); // folded away under Archived
+  await expect(list.getByRole("button", { name: /Fall 2026/ })).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(() => JSON.parse(s.file("_grades.json")).map((c: { term: string; archived: boolean }) => `${c.term}/${c.archived}`))
+    .toEqual(["Fall 2026/true", "Fall 2026/true"]);
+
+  // A new term from the keyboard: t, its name, its first class. n then adds to it.
+  await list.focus();
+  await page.keyboard.press("t");
+  const term = page.getByRole("dialog", { name: "New term" });
+  await expect(term.getByRole("textbox").first()).toBeFocused();
+  await term.getByRole("textbox").first().fill("Spring 2027");
+  await term.getByRole("textbox").nth(1).fill("CS301");
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("option", { name: /CS301/ })).toHaveAttribute("aria-selected", "true");
+  await list.focus();
+  await page.keyboard.press("n");
+  const cls = page.getByRole("dialog", { name: "New class" });
+  await expect(cls.getByLabel("Term")).toHaveValue("Spring 2027");
+  await cls.getByLabel("Class name").fill("Math");
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("option")).toHaveCount(2);
+
+  // The archived term opens again with a click and can be restored.
+  await list.getByRole("button", { name: /Fall 2026/ }).click();
+  await expect(list.getByRole("option")).toHaveCount(4);
+  await list.getByRole("button", { name: "Restore" }).click();
+  await expect.poll(() => JSON.parse(s.file("_grades.json")).filter((c: { archived: boolean }) => c.archived).length).toBe(0);
 });

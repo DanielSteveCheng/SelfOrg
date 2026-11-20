@@ -15,7 +15,13 @@ Decided 2026-11-17. Work is on the branch `desktop`.
   `core/graph_server.py`; clicks are queued for `GET /graph/3d/opened`.
 - Playwright tests (13) are in `desktop/tests/` (`npm test`). They use `--fake-network`, which
   also stubs Claude with instant fixed answers.
-- **Next:** Phase 5 (settings page, packaging). Then:
+- **Phase 5, part 1: done (2026-11-20).** Settings page (`desktop/src/settings/SettingsView.tsx`, ⚙ / Ctrl+,),
+  sections by tab. config.toml values go through `PUT /config` (`config.update_config`: only the changed lines,
+  atomic, `vault` refused; `ctx.config_path` comes from `__main__`, None in tests = read-only). Theme and defaults
+  stay in state.json. Frameless window: `frame: false`, the tab bar is the drag region (`.so-titlebar`;
+  overlays are `no-drag`), custom buttons via the preload's `windowControls`. Ask moved into Notes
+  (tabs are now 1–6). Stocks: `POST /stocks/import` reads a Fidelity positions .csv (`stocks.symbols_from_positions`).
+- **Next:** Phase 5 part 2 (packaging). Then:
   - drag-to-move events
 
 ## How it fits together (as built)
@@ -37,7 +43,7 @@ Decided 2026-11-17. Work is on the branch `desktop`.
 - The renderer is sandboxed (`contextIsolation`, no Node). `preload.cjs` exposes only `apiInfo`,
   `openExternal`, `openPath`, `showInFolder`, `pickFiles` and `pathForFile`.
 - Keys: plain-letter keys are ignored while typing (`isTyping`). Panel keys live in `onKeyDown` on the
-  panel and stop propagation. Today-wide keys live on `TodayView`, and tab keys 1–7 on the window. Switching
+  panel and stop propagation. Today-wide keys live on `TodayView`, and tab keys 1–6 on the window. Switching
   tabs focuses the pane's `[data-autofocus]` element.
 - If a terminal sets `ELECTRON_RUN_AS_NODE=1` (VS Code tooling does), Electron runs as plain
   Node. The Playwright test clears it, so clear it too if `npm run dev` fails to open a window.
@@ -91,8 +97,8 @@ desktop/tests/      Playwright tests for the UI
    with PyInstaller, and an installer via electron-builder.
 
 ## Later
-Phone access (see CLAUDE.md) becomes mostly "serve the same React app on the LAN", with
-pairing and a mobile layout.
+Mobile (iPhone): see `docs/mobile-plan.md` (the same React app with a phone layout, served from the PC
+through Tailscale, with QR pairing).
 
 ## Recorded notes (done 2026-11-17)
 Local Whisper (`core/transcribe.py`), a live transcript block in the note (protected while recording),

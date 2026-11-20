@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, errorText, initApi } from "./api";
+import { api, errorText, initApi, windowControls } from "./api";
 import { Button } from "./components/ui";
 import { AppContext, type AppInfo, type NavTarget } from "./context";
-import AskView from "./ask/AskView";
 import GradesView from "./grades/GradesView";
 import LearnView from "./learn/LearnView";
 import MapView from "./map/MapView";
 import NotesView from "./notes/NotesView";
+import SettingsView from "./settings/SettingsView";
 import StudyView from "./study/StudyView";
 import { applyTheme, saveTheme, type Theme, themeFrom } from "./theme";
 import TodayView from "./today/TodayView";
@@ -19,7 +19,6 @@ const TABS = [
   { id: "study", label: "Study" },
   { id: "learn", label: "Learn" },
   { id: "map", label: "Map" },
-  { id: "ask", label: "Ask" },
   { id: "grades", label: "Grades" },
 ] as const;
 
@@ -30,6 +29,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [theme, setTheme] = useState<Theme | null>(null);
   const [tab, setTab] = useState<TabId>("today");
+  const [settings, setSettings] = useState(false);
   const panes = useRef<Partial<Record<TabId, HTMLDivElement | null>>>({});
   // Jump requests for each tab (n makes a repeated request to the same place still fire).
   const [requests, setRequests] = useState<Partial<Record<TabId, NavTarget & { n: number }>>>({});
@@ -69,6 +69,7 @@ export default function App() {
   // so its keys work without an extra click.
   const showTab = useCallback((id: TabId) => {
     setTab(id);
+    setSettings(false); // picking a tab leaves Settings
     requestAnimationFrame(() => {
       const pane = panes.current[id];
       (pane?.querySelector<HTMLElement>("[data-autofocus]") ?? pane)?.focus();
@@ -86,6 +87,11 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "," && !document.querySelector("[role=dialog]")) {
+        e.preventDefault();
+        setSettings(true);
+        return;
+      }
       if (isTyping(e) || document.querySelector("[role=dialog]")) return;
       const k = keyOf(e);
       const n = k ? Number(k) : NaN;
@@ -98,9 +104,10 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [showTab]);
 
+  const ready = info !== null; // (once, at start-up: not again when Settings changes the config)
   useEffect(() => {
-    if (info) showTab("today");
-  }, [info, showTab]);
+    if (ready) showTab("today");
+  }, [ready, showTab]);
 
   if (error) {
     return (
@@ -119,7 +126,8 @@ export default function App() {
   return (
     <AppContext.Provider value={info}>
       <div className="flex h-full flex-col">
-        <nav className="flex items-center gap-1 border-b border-line bg-panel px-3 py-1.5" aria-label="Tabs">
+        {/* The title bar too (the window has no frame): drag empty space to move the window. */}
+        <nav className="so-titlebar flex h-11 shrink-0 items-center gap-1 bg-bg pl-3" aria-label="Tabs">
           <span className="mr-3 font-semibold tracking-wide">SelfOrg</span>
           <TabBar tab={tab} onPick={showTab} />
           <div className="ml-auto flex items-center gap-1">
@@ -132,6 +140,9 @@ export default function App() {
             <Button variant="ghost" title="Larger text" onClick={() => changeTheme({ fontSize: Math.min(24, theme.fontSize + 1) })}>
               A+
             </Button>
+            <Button variant="ghost" title="Settings (Ctrl+,)" onClick={() => setSettings(true)}>
+              ⚙
+            </Button>
             <Button
               variant="ghost"
               title="Light / dark theme"
@@ -140,6 +151,7 @@ export default function App() {
               {theme.mode === "dark" ? "☾" : "☀"}
             </Button>
           </div>
+          <WindowButtons />
         </nav>
         <main className="min-h-0 flex-1">
           {TABS.map((t) => (
@@ -161,8 +173,6 @@ export default function App() {
                 <LearnView request={requests.learn ?? null} active={tab === "learn"} />
               ) : t.id === "map" ? (
                 <MapView active={tab === "map"} />
-              ) : t.id === "ask" ? (
-                <AskView active={tab === "ask"} />
               ) : (
                 <GradesView active={tab === "grades"} />
               )}
@@ -170,7 +180,48 @@ export default function App() {
           ))}
         </main>
       </div>
+      {settings && (
+        <SettingsView
+          config={info.config}
+          state={info.state}
+          theme={theme}
+          onTheme={changeTheme}
+          onConfig={(config) => setInfo((i) => i && { ...i, config })}
+          onState={(key, value) => setInfo((i) => i && { ...i, state: { ...i.state, [key]: value } })}
+          onClose={() => setSettings(false)}
+        />
+      )}
     </AppContext.Provider>
+  );
+}
+
+/** Minimize, maximize / restore and close, drawn to match the app (the window has no frame). */
+function WindowButtons() {
+  const controls = windowControls();
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    if (!controls) return;
+    void controls.state().then((s) => setMaximized(s.maximized));
+    return controls.onState((s) => setMaximized(s.maximized));
+  }, [controls]);
+  if (!controls) return null; // in a plain browser
+  const cls = "flex h-full w-12 items-center justify-center text-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
+  const icon = { width: 10, height: 10, viewBox: "0 0 10 10", fill: "none", stroke: "currentColor", strokeWidth: 1.1, "aria-hidden": true } as const;
+  return (
+    <div className="ml-2 flex h-full self-stretch" role="group" aria-label="Window">
+      <button className={`${cls} hover:bg-raised`} title="Minimize" aria-label="Minimize" onClick={() => void controls.minimize()}>
+        <svg {...icon}><path d="M0 5.5h10" /></svg>
+      </button>
+      <button className={`${cls} hover:bg-raised`} title={maximized ? "Restore" : "Maximize"} aria-label={maximized ? "Restore" : "Maximize"}
+        onClick={() => void controls.toggleMaximize().then(setMaximized)}>
+        {maximized
+          ? <svg {...icon}><path d="M2.5 2.5V.5h7v7h-2" /><rect x=".5" y="2.5" width="7" height="7" /></svg>
+          : <svg {...icon}><rect x=".5" y=".5" width="9" height="9" /></svg>}
+      </button>
+      <button className={`${cls} hover:bg-[#e81123] hover:text-white`} title="Close" aria-label="Close" onClick={() => void controls.close()}>
+        <svg {...icon}><path d="M.5.5l9 9M9.5.5l-9 9" /></svg>
+      </button>
+    </div>
   );
 }
 

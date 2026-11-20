@@ -243,3 +243,50 @@ body {
    since the built-in scenes are drawn for a dark background (white stars, light clouds). */
 .so-anim { min-height: 4.5rem; }
 :root[data-theme="light"] .so-anim { background: #141a26; }
+
+/* The tab bar is the window's title bar (the window has no frame): its empty space drags the
+   window; everything you can click keeps working. */
+.so-titlebar {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.so-titlebar :is(button, a, input, select, [role="tab"], [title]) {
+  -webkit-app-region: no-drag;
+}
+/* Electron lets a drag area take clicks even under something drawn on top of it, so overlays
+   (dialogs, Settings) opt out: their clicks always reach them. */
+.fixed.inset-0,
+[role="dialog"],
+[role="menu"] {
+  -webkit-app-region: no-drag;
+}
+
+/* Scroll bars: a thin bar in the accent color that widens while you hover or drag it.
+   (The thumb's transparent border sets how much of the 10px track it fills.) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--so-accent) 55%, transparent);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  min-height: 32px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--so-accent) 80%, transparent);
+  border-width: 1.5px;
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--so-accent);
+  border-width: 1px;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}

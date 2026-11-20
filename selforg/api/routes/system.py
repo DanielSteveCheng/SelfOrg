@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
 from selforg.api.convert import iso
-from selforg.config import CONFIG_PATH, Config
+from selforg.config import CONFIG_PATH, Config, ConfigError, update_config
 from selforg.core import claude, state, syllabus, weekly
 
 router = APIRouter(tags=["system"])
@@ -33,11 +33,40 @@ def shutdown(request: Request) -> dict:
 
 @router.get("/config")
 def config(ctx: Context = Depends(get_ctx)) -> dict:
-    """This computer's config.toml (read-only: the UI never rewrites it)."""
+    """This computer's config.toml. The Settings page changes it with PUT /config."""
     out = {f.name: getattr(ctx.config, f.name) for f in fields(Config)}
     out["vault"] = str(ctx.config.vault)
-    out["config_path"] = str(CONFIG_PATH)
+    out["config_path"] = str(ctx.config_path or CONFIG_PATH)
+    out["editable"] = ctx.config_path is not None
     return out
+
+
+class ConfigChanges(BaseModel):
+    values: dict
+
+
+@router.put("/config")
+def put_config(body: ConfigChanges, ctx: Context = Depends(get_ctx)) -> dict:
+    """Change settings: only those lines of config.toml are rewritten (comments and the rest stay).
+    They apply right away; the vault folder can't be changed here."""
+    if ctx.config_path is None:
+        raise HTTPException(400, "This app wasn't started with a settings file")
+    try:
+        with ctx.lock:
+            new = update_config(body.values, ctx.config_path)
+    except ConfigError as err:
+        raise HTTPException(400, str(err)) from None
+    for key in body.values:
+        setattr(ctx.config, key, getattr(new, key))
+    ctx.cache.pop("weather", None)  # the location or units may have changed
+    return config(ctx)
+
+
+@router.post("/skills/install")
+def install_skills() -> dict:
+    """Copy the flashcards and cheat sheet skills to ~/.claude/skills (so Claude Code can use them)."""
+    from selforg.core import skills
+    return {"installed": [p.name for p in skills.install(skills.CLAUDE_SKILLS_DIR)]}  # (looked up now: tests move it)
 
 
 # ---- per-machine UI state (~/.selforg/state.json) ---------------------------------------

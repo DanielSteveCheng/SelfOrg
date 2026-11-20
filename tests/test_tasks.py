@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 from selforg.core.tasks import Task, TaskStore, parse_line, parse_text
 
@@ -42,3 +42,29 @@ def test_open_due_dedupes_carried_tasks(tmp_path):
     assert [t.text for t in due[date(2026, 11, 12)]] == ["Lab"]
     store.save(date(2026, 11, 11), [Task("Essay", due=friday, done=True)])  # finished on the newest list
     assert friday not in store.open_due()
+
+
+def test_checklist_items(tmp_path):
+    from selforg.core.tasks import SubItem, parse_lines
+    store = TaskStore(tmp_path)
+    day = date(2026, 11, 20)
+    store.path_for(day).parent.mkdir(parents=True)
+    store.path_for(day).write_text("""# 2026-11-20
+
+- [ ] Pack for the trip !high
+  - [x] Toothbrush
+\t- [ ] Phone charger
+- [x] Laundry
+""", encoding="utf-8")
+    trip, laundry = store.load(day, today=day)
+    assert trip.priority == "high" and [(i.text, i.done) for i in trip.items] == [("Toothbrush", True), ("Phone charger", False)]
+    assert laundry.items == [] and store.summary(day) == (1, 1)  # items aren't tasks
+    trip.items.append(SubItem("Passport"))
+    store.save(day, [trip, laundry])
+    text = store.path_for(day).read_text(encoding="utf-8")
+    assert "- [ ] Pack for the trip !high\n  - [x] Toothbrush\n  - [ ] Phone charger\n  - [ ] Passport\n- [x] Laundry" in text
+    # The unfinished task carries over to the next day with its whole checklist.
+    (carried,) = store.load(day + timedelta(days=1), today=day + timedelta(days=1))
+    assert carried.text == "Pack for the trip" and len(carried.items) == 3 and carried.items[0].done
+    # An indented line with no task above it is kept as a task of its own (nothing is lost).
+    assert [t.text for t in parse_lines(["  - [ ] orphan item", "- [ ] Real"])] == ["orphan item", "Real"]

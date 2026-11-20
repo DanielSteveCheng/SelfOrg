@@ -1,10 +1,11 @@
 // The day's task list (core/tasks.py through /tasks). Keys match the TUI's TaskPanel.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, desktop, errorText, runJob } from "../api";
+import { icons } from "../components/icons";
 import { useToast } from "../components/toast";
 import { Empty, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { useApp } from "../context";
-import type { CanvasItem, Priority, Task, TaskList } from "../types";
+import type { CanvasItem, Priority, SubItem, Task, TaskList } from "../types";
 import { fmtDay, isTyping, todayIso, useInterval, useOnFocus, handleKeys } from "../util";
 import CanvasDialog from "./CanvasDialog";
 
@@ -19,6 +20,20 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
   const [draft, setDraft] = useState("");
   const [newText, setNewText] = useState("");
   const [canvasOpen, setCanvasOpen] = useState(false);
+  // Checklists: the task whose "add item" box is open, and the item being edited.
+  const [addingItem, setAddingItem] = useState<number | null>(null);
+  const [itemDraft, setItemDraft] = useState("");
+  const [editingItem, setEditingItem] = useState<{ task: number; item: number; text: string } | null>(null);
+  const cancelItemEdit = useRef(false); // Esc: the blur that follows mustn't save
+  // Drag to reorder: the task being dragged, and where it would land (index to insert before).
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+  // Checklists you opened or closed with the arrow (by task text, until the app restarts).
+  // Otherwise: a finished list (task done, or every item ticked) is folded unless its task is
+  // selected, and an unfinished one is open.
+  const [folded, setFolded] = useState<Record<string, boolean>>({}); // text -> open?
+  const isOpen = (t: Task, i: number) => folded[t.text] ?? (i === sel || !(t.done || t.items.every((x) => x.done)));
+  const toggleOpen = (t: Task, i: number) => setFolded((f) => ({ ...f, [t.text]: !isOpen(t, i) }));
   const listRef = useRef<HTMLUListElement>(null);
   const addRef = useRef<HTMLInputElement>(null);
   const listVersion = useRef(0);
@@ -47,25 +62,36 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
   const latest = useRef(list);
   latest.current = list;
 
-  /** Save the whole list (the API replaces the day's file atomically). */
-  const save = async (next: Task[], select?: number) => {
+  /** Save the whole list (the API replaces the day's file atomically). Saves run one at a time,
+   * each with the version the previous one returned, so quick edits in a row (ticking, adding
+   * checklist items) never collide with each other. */
+  const saving = useRef<Promise<void>>(Promise.resolve());
+  const save = (next: Task[], select?: number): Promise<void> => {
     const list = latest.current;
-    if (!list) return;
+    if (!list) return Promise.resolve();
     const prev = list;
-    setList({ ...list, tasks: next });
+    latest.current = { ...list, tasks: next }; // later edits build on this one
+    setList(latest.current);
     if (select !== undefined) setSel(select);
     const mine = ++listVersion.current;
-    try {
-      const saved = await api.put<TaskList>(`/tasks/${day}`, { tasks: next, version: list.version });
-      if (mine === listVersion.current) setList(saved);
-      onChanged();
-    } catch (err) {
-      setList(prev);
-      if (err instanceof ApiError && err.status === 409) {
-        toast("This list changed somewhere else (a sync or another computer). Reloaded it, try again.", { kind: "warning" });
-        await load();
-      } else toast(errorText(err), { kind: "error", title: "Couldn't save tasks" });
-    }
+    const run = async () => {
+      try {
+        const saved = await api.put<TaskList>(`/tasks/${day}`, { tasks: next, version: latest.current?.version ?? list.version });
+        if (mine === listVersion.current) latest.current = saved;
+        else if (latest.current) latest.current = { ...latest.current, version: saved.version };
+        setList(latest.current);
+        onChanged();
+      } catch (err) {
+        latest.current = prev;
+        setList(prev);
+        if (err instanceof ApiError && err.status === 409) {
+          toast("This list changed somewhere else (a sync or another computer). Reloaded it, try again.", { kind: "warning" });
+          await load();
+        } else toast(errorText(err), { kind: "error", title: "Couldn't save tasks" });
+      }
+    };
+    saving.current = saving.current.then(run, run);
+    return saving.current;
   };
 
   const focusList = () => requestAnimationFrame(() => listRef.current?.focus());
@@ -85,7 +111,13 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       }
     },
     focusInput: () => addRef.current?.focus(),
-    toggle: (i = sel) => tasks[i] && save(tasks.map((t, j) => (j === i ? { ...t, done: !t.done } : t)), i),
+    toggle: (i = sel) => {
+      const t = tasks[i];
+      if (!t) return;
+      // Ticking a task folds its checklist; unticking opens it again.
+      if (t.items.length) setFolded((f) => ({ ...f, [t.text]: t.done }));
+      void save(tasks.map((x, j) => (j === i ? { ...x, done: !x.done } : x)), i);
+    },
     edit: (i = sel) => {
       if (!tasks[i]) return;
       setSel(i);
@@ -99,7 +131,7 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       focusList();
       if (draft.trim() && draft.trim() !== tasks[i].body) {
         // "raw" is parsed by core/tasks.py (!high, due:fri, ...), keeping done.
-        await save(tasks.map((t, j) => (j === i ? ({ raw: draft, done: t.done } as unknown as Task) : t)), i);
+        await save(tasks.map((t, j) => (j === i ? ({ raw: draft, done: t.done, items: t.items } as unknown as Task) : t)), i);
       }
     },
     remove: (i = sel) => {
@@ -120,6 +152,56 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       const next = [...tasks];
       [next[sel], next[j]] = [next[j], next[sel]];
       void save(next, j);
+    },
+    /** Drag and drop: put task `from` before position `to` (0..length). */
+    moveTo: (from: number, to: number) => {
+      if (!tasks[from] || to === from || to === from + 1) return;
+      const next = [...tasks];
+      const [task] = next.splice(from, 1);
+      const at = to > from ? to - 1 : to;
+      next.splice(at, 0, task);
+      void save(next, at);
+    },
+    // ---- checklists ----
+    setItems: (i: number, items: SubItem[]) => void save(tasks.map((t, j) => (j === i ? { ...t, items } : t)), i),
+    startItem: (i = sel) => {
+      if (!tasks[i]) return;
+      setSel(i);
+      setItemDraft("");
+      setAddingItem(i);
+    },
+    // (The text comes from the box itself: state may lag the last keystroke when Enter follows fast.)
+    commitItem: (value = itemDraft) => {
+      const i = addingItem;
+      const text = value.trim();
+      if (i === null || !tasks[i]) return;
+      if (!text) { // Enter on an empty box: done adding
+        setAddingItem(null);
+        focusList();
+        return;
+      }
+      setItemDraft(""); // stays open for the next one
+      actions.setItems(i, [...tasks[i].items, { text, done: false }]);
+    },
+    toggleItem: (i: number, k: number) =>
+      actions.setItems(i, tasks[i].items.map((x, j) => (j === k ? { ...x, done: !x.done } : x))),
+    removeItem: (i: number, k: number) => {
+      const before = tasks[i].items;
+      actions.setItems(i, before.filter((_, j) => j !== k));
+      toast(`Removed “${before[k].text}”`, { action: { label: "Undo", run: () => actions.setItems(i, before) } });
+    },
+    commitItemEdit: (value?: string) => {
+      const e = editingItem;
+      setEditingItem(null);
+      if (cancelItemEdit.current) {
+        cancelItemEdit.current = false;
+        return;
+      }
+      if (!e || !tasks[e.task]) return;
+      const text = (value ?? e.text).trim();
+      const items = tasks[e.task].items;
+      if (!text) return actions.removeItem(e.task, e.item);
+      if (text !== items[e.item]?.text) actions.setItems(e.task, items.map((x, j) => (j === e.item ? { ...x, text } : x)));
     },
     openCanvas: async (i = sel) => {
       const t = tasks[i];
@@ -164,6 +246,9 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       "shift+ArrowDown": () => actions.move(1),
       i: () => setCanvasOpen(true),
       o: () => actions.openCanvas(),
+      l: () => actions.startItem(),
+      ArrowRight: () => tasks[sel]?.items.length && !isOpen(tasks[sel], sel) && toggleOpen(tasks[sel], sel),
+      ArrowLeft: () => tasks[sel]?.items.length && isOpen(tasks[sel], sel) && toggleOpen(tasks[sel], sel),
     };
     handleKeys(e, map);
   };
@@ -186,24 +271,26 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       }
       onKeyDown={onKeyDown}
       toolbar={
+        // (Done is the task's own checkbox, or space.)
         <Toolbar
+          className="flex-nowrap gap-0"
           items={[
-            ["Done", () => actions.toggle(), "Mark done / not done (space)"],
-            ["Edit", () => actions.edit(), "Edit the selected task (e)"],
-            ["Delete", () => actions.remove(), "Delete the selected task (d)"],
-            ["Priority", () => actions.cyclePriority(), "Cycle priority: high → normal → low (p)"],
-            ["↑", () => actions.move(-1), "Move up (shift+↑)"],
-            ["↓", () => actions.move(1), "Move down (shift+↓)"],
+            [icons.edit, () => actions.edit(), "Edit the selected task (e)", "Edit"],
+            [icons.trash, () => actions.remove(), "Delete the selected task (d)", "Delete"],
+            [icons.flag, () => actions.cyclePriority(), "Cycle priority: high → normal → low (p)", "Priority"],
+            [icons.up, () => actions.move(-1), "Move up (shift+↑, or drag the task)", "Move up"],
+            [icons.down, () => actions.move(1), "Move down (shift+↓, or drag the task)", "Move down"],
+            [icons.bullets, () => actions.startItem(), "Add a checklist item under the selected task, e.g. a packing list (l)", "Add checklist item"],
             null,
-            ["Canvas", () => setCanvasOpen(true), "Canvas assignments and settings (i)"],
-            ["Weekly review", actions.weeklyReview, "Write this week's review note with Claude"],
+            [icons.school, () => setCanvasOpen(true), "Canvas assignments and settings (i)", "Canvas"],
+            [icons.review, actions.weeklyReview, "Write this week's review note with Claude", "Weekly review"],
           ]}
         />
       }
       bodyClass="flex flex-col"
     >
       <form
-        className="px-3 pt-2"
+        className="px-1.5 pt-2"
         onSubmit={(e) => {
           e.preventDefault();
           void actions.add();
@@ -241,10 +328,42 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
             data-index={i}
             role="option"
             aria-selected={i === sel}
-            onClick={() => setSel(i)}
+            onClick={() => {
+              // Selecting a task again opens its folded checklist (the automatic rule takes over).
+              if (i !== sel && folded[t.text] === false) setFolded(({ [t.text]: _, ...rest }) => rest);
+              setSel(i);
+            }}
             onDoubleClick={() => actions.edit(i)}
-            className={`group flex items-start gap-2 rounded-md px-2 py-1.5 ${rowCls(i === sel)}`}
+            // Drag a task to reorder (the ↑ ↓ buttons and shift+↑/↓ do the same).
+            draggable={editing === null && addingItem === null && editingItem === null}
+            onDragStart={(e) => {
+              e.dataTransfer.setData("application/x-selforg-task", String(i));
+              e.dataTransfer.effectAllowed = "move";
+              setDragging(i);
+            }}
+            onDragEnd={() => {
+              setDragging(null);
+              setDropAt(null);
+            }}
+            onDragOver={(e) => {
+              if (dragging === null) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              const r = e.currentTarget.getBoundingClientRect();
+              setDropAt(e.clientY < r.top + r.height / 2 ? i : i + 1);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragging !== null && dropAt !== null) actions.moveTo(dragging, dropAt);
+              setDragging(null);
+              setDropAt(null);
+            }}
+            className={`group relative flex flex-col rounded-md px-2 py-1.5 ${rowCls(i === sel)} ${dragging === i ? "opacity-40" : ""}`}
           >
+            {dragging !== null && (dropAt === i || (dropAt === i + 1 && i === tasks.length - 1)) && dropAt !== dragging && dropAt !== dragging + 1 && (
+              <span aria-hidden className={`pointer-events-none absolute right-1 left-1 h-0.5 rounded bg-accent ${dropAt === i ? "-top-px" : "-bottom-px"}`} />
+            )}
+            <div className="flex items-start gap-2">
             <button
               aria-label={t.done ? "Mark not done" : "Mark done"}
               tabIndex={-1}
@@ -278,6 +397,130 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
             ) : (
               <TaskText task={t} />
             )}
+            {t.items.length > 0 && (
+              <button
+                aria-label={isOpen(t, i) ? "Collapse checklist" : "Expand checklist"}
+                aria-expanded={isOpen(t, i)}
+                title={isOpen(t, i) ? "Hide the checklist (←)" : "Show the checklist (→)"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSel(i);
+                  toggleOpen(t, i);
+                }}
+                className="mt-0.5 shrink-0 rounded p-0.5 text-muted hover:bg-bg hover:text-fg"
+              >
+                <span className={`block transition-transform duration-150 ${isOpen(t, i) ? "rotate-180" : ""}`}>{icons.chevron}</span>
+              </button>
+            )}
+            </div>
+            {(addingItem === i || (t.items.length > 0 && isOpen(t, i))) && (
+              <ul aria-label={`Checklist for ${t.text}`} className="mt-1 ml-6 space-y-0.5" onClick={(e) => e.stopPropagation()}>
+                {t.items.map((item, k) => (
+                  <li
+                    key={`${k}-${item.text}`}
+                    className="group/item flex items-center gap-2 text-[0.85rem]"
+                    // Keys on an item stay with the item (not the task list): e edit, Delete remove.
+                    onKeyDown={(e) => {
+                      if (e.key === "Tab") return;
+                      e.stopPropagation();
+                      if (editingItem) return;
+                      if (e.key === "Escape") focusList();
+                      else if (e.key === "e" || e.key === "F2") {
+                        e.preventDefault();
+                        setEditingItem({ task: i, item: k, text: item.text });
+                      } else if (e.key === "Delete" || e.key === "Backspace") {
+                        e.preventDefault();
+                        actions.removeItem(i, k);
+                      }
+                    }}
+                  >
+                    <button
+                      role="checkbox"
+                      aria-checked={item.done}
+                      aria-label={item.text}
+                      title="Tick (space) · e edits · Delete removes"
+                      onClick={() => actions.toggleItem(i, k)}
+                      className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border text-[0.6rem] outline-none focus-visible:ring-1 focus-visible:ring-accent ${
+                        item.done ? "border-ok bg-ok text-bg" : "border-muted hover:border-accent"
+                      }`}
+                    >
+                      {item.done ? "✓" : ""}
+                    </button>
+                    {editingItem?.task === i && editingItem.item === k ? (
+                      <input
+                        autoFocus
+                        aria-label="Edit checklist item"
+                        value={editingItem.text}
+                        onChange={(e) => setEditingItem({ ...editingItem, text: e.target.value })}
+                        onBlur={(e) => actions.commitItemEdit(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") e.currentTarget.blur(); // (blur saves)
+                          if (e.key === "Escape") {
+                            cancelItemEdit.current = true;
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className={`${inputCls} py-0 text-[0.85rem]`}
+                      />
+                    ) : (
+                      <span
+                        className={`min-w-0 flex-1 truncate ${item.done || t.done ? "text-muted line-through" : ""}`}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setEditingItem({ task: i, item: k, text: item.text });
+                        }}
+                      >
+                        {item.text}
+                      </span>
+                    )}
+                    <button
+                      aria-label={`Remove ${item.text}`}
+                      title="Remove (Delete)"
+                      onClick={() => actions.removeItem(i, k)}
+                      className="shrink-0 rounded p-0.5 text-muted opacity-0 group-hover/item:opacity-100 hover:text-danger focus-visible:opacity-100"
+                    >
+                      {icons.close}
+                    </button>
+                  </li>
+                ))}
+                {addingItem === i ? (
+                  <li className="flex items-center gap-2">
+                    <span className="h-3.5 w-3.5 shrink-0 rounded-sm border border-dashed border-muted" />
+                    <input
+                      autoFocus
+                      aria-label="New checklist item"
+                      placeholder="Add an item… (Enter adds the next one; Esc when done)"
+                      value={itemDraft}
+                      onChange={(e) => setItemDraft(e.target.value)}
+                      onBlur={(e) => {
+                        if (e.currentTarget.value.trim()) actions.commitItem(e.currentTarget.value);
+                        setAddingItem(null);
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") {
+                          actions.commitItem(e.currentTarget.value);
+                          e.currentTarget.value = ""; // (cleared now, so a blur right after can't add it twice)
+                        }
+                        if (e.key === "Escape") {
+                          setAddingItem(null);
+                          focusList();
+                        }
+                      }}
+                      className={`${inputCls} py-0.5 text-[0.85rem]`}
+                    />
+                  </li>
+                ) : (
+                  <li>
+                    <button className="flex items-center gap-1.5 rounded px-0.5 text-[0.78rem] text-muted hover:text-fg" onClick={() => actions.startItem(i)}
+                      title="Add another item (l)">
+                      {icons.plus} Add item
+                    </button>
+                  </li>
+                )}
+              </ul>
+            )}
           </li>
         ))}
       </ul>
@@ -308,6 +551,10 @@ function TaskText({ task }: { task: Task }) {
           </Badge>
         )}
         {task.source && <Badge cls="bg-warn/15 text-warn">◆ Canvas</Badge>}
+        {task.items.length > 0 && (() => {
+          const ticked = task.items.filter((x) => x.done).length;
+          return <Badge cls={ticked === task.items.length ? "bg-ok/15 text-ok" : "bg-raised text-muted"}>☑ {ticked}/{task.items.length}</Badge>;
+        })()}
       </span>
     </div>
   );

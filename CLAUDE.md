@@ -23,6 +23,12 @@ tools. README.md is the user-facing manual.
   Centered titles, tables and rules may use the full width: `NoteEditor.render_line` redraws those rows *after*
   layout (only single-row, non-edited lines) using `centered_heading` / `render_table` / `rule_line`, and
   `_wide_maps` maps the mouse column back to the raw column.
+- **UI alignment:** elements stacked in the same column (an input above a list, fields in a form, toolbar
+  rows) should share the same left/right edges and width where it makes sense. Give the container and the list
+  the same side padding instead of separate values (e.g. TaskPanel's add-task box and its rows both use `px-1.5`).
+  Padding should also be symmetric: an element's left and right padding match, and its top and bottom
+  padding match (use `px-*` / `py-*` rather than different values per side). Check new layouts in a screenshot
+  at a narrow and a wide window size.
 - Switching tabs must move focus into the new pane immediately (see `SelfOrgApp._focus_pane`).
   Otherwise Textual refocuses a widget in the hidden pane and flips back to it.
 - The vault is synced across computers (OneDrive): plain files only, atomic writes, never a shared database.
@@ -50,7 +56,8 @@ tools. README.md is the user-facing manual.
   `GET /weather/animation` (Rich markup converted to `[text, color, bold]` runs; user images via `/weather/animation/file`)
   and draws them in `today/WeatherAnimation.tsx`, with the font scaled so about 6 rows fill the greeting card.
 - Per-machine UI state, such as whether the radar is shown, lives in `~/.selforg/state.json` (`core/state.py`).
-  Never rewrite config.toml from the UI.
+  The TUI never rewrites config.toml. The desktop Settings page changes it only through `config.update_config`
+  (PUT /config), which rewrites just the changed `key = value` lines (comments and the rest stay) and refuses `vault`.
 - Google/Outlook calendar sync (read-only) is done: `core/calendar_sync.py` (icalendar + recurring-ical-events +
   tzdata) expands the subscribed .ics feeds listed in `_calendar/feeds.json` into `_calendar/_imported/<id>.md`.
   `CalendarStore.month` merges them, and `Event.feed` marks them read-only (CalendarPanel shows `EventInfoDialog`).
@@ -83,6 +90,10 @@ tools. README.md is the user-facing manual.
   bar, which would disable Today's keys).
 
 ## Roadmap
+**Priority (user, 2026-11-20): the desktop app comes first.** Build new features for the desktop app (API +
+`desktop/`). Keep the TUI working (shared `core/`, don't break its tests, keep its saves lossless), but don't
+build TUI UI for new features unless asked.
+
 **In progress: desktop app** (Electron + React + Tailwind, decided 2026-11-17). It's a second
 frontend over the same `core/`, built on the branch `desktop`. Read `docs/desktop-plan.md` (Status and
 "How it fits together") before continuing. Phases 1–4 are done: the API (`selforg/api/`, tests in
@@ -114,6 +125,11 @@ to the system prompt (`with_instructions`); they're stored as deck JSON `instruc
 `instructions:` and a guide header `<!-- instructions: … -->`, read back into `StudyItem.extra["instructions"]`.
 Every generate path goes through `GenerateDialog`; Regenerate reopens it prefilled.
 
+Task checklists (done 2026-11-20): `Task.items` (`SubItem`): indented checkboxes under a task in the day file
+(`parse_lines` attaches them; they carry over with the task and don't count in `summary`). Desktop TaskPanel: `l` /
+bullet icon adds items, finished lists fold unless the task is selected, drag to reorder tasks. TaskPanel saves run
+one at a time (`saving` queue), each with the previous save's version, so quick edits don't 409.
+
 Batch done 2026-11-13:
 - Task due dates on the calendar: `TaskStore.open_due()` (deduped across carried copies, cached by mtimes);
   `CalendarPanel._events_by_day` injects red all-day pseudo-events with `feed=TASK_FEED` (read-only).
@@ -128,7 +144,10 @@ Batch done 2026-11-13:
 - Export: `core/export.py` (markdown-it → HTML; HTML → PDF via headless Edge/Chrome; markdown-it tokens →
   python-docx). The UI is `screens/export_dialog.py`.
 - Grades: `core/grades.py` (`_grades.json`; weighted categories, drop lowest, current %, needed on the rest) and
-  `screens/grades.py` (tab 7, `FormDialog`).
+  `screens/grades.py` (tab 7, `FormDialog`). Terms (2026-11-20): each `Course` has `term` + `archived`
+  (still a plain list in `_grades.json`, no separate term list); `current_term()` is where new classes go
+  (Canvas/syllabus imports too); names are unique across terms (`check_names`, the matching key); archived
+  classes skip Canvas `sync_linked` and the weekly review. Desktop groups them in folding term groups.
 - Syllabus import: `core/syllabus.py` (Claude + JSON schema → Plan of checkable Items → `apply` creates events,
   weekly meetings, tasks 3 days before due, grade categories and a summary note; skips duplicates) and
   `screens/syllabus.py` (FilePickerDialog → SyllabusReviewDialog with a SelectionList).
@@ -144,18 +163,19 @@ monkeypatch `canvas.fetch_json`).
 Grades from Canvas (done 2026-11-17, desktop UI only so far): `core/canvas_grades.py` (assignment groups → `grades`
 categories and scores, linked courses in `<vault>/_canvas/grades.json`, backup before apply). Details are in `docs/desktop-plan.md`.
 
-**Planned: phone access** (user asked for a plan, 2026-11-13; not built). Recommended design: a "Phone mode" in the app
-(like the 3D view's local server) serving a mobile web app on the home network. Pair by scanning a QR code with a
-one-time code, which sets a long-lived token cookie. Phase 1: Today (tasks: tick and add), an agenda (own + Google/Outlook
-events and due dates), and flashcard review (writes SRS to the deck JSON). Phase 2: quick capture (note or photo into an
-Inbox), Ask, and grades view. Phase 3: an installable PWA with an offline agenda cache, and a Tailscale guide for access
-away from home. It only works while the PC is on with SelfOrg running. The vault is plain files, so Obsidian mobile
-plus OneDrive is a zero-code read-only fallback.
+**Planned: mobile (iPhone)** (decided 2026-11-20, not started): read `docs/mobile-plan.md`. The PC stays the
+server: the same React app gets a phone layout and is reached through Tailscale (`tailscale serve` → HTTPS on
+`*.ts.net` → a fixed 127.0.0.1 port; nothing listens on the LAN). QR pairing gives limited device tokens
+(`~/.selforg/devices.json`). Phase 1: tasks (with checklists) + flashcard review.
 
 Ask tab (done 2026-11-13): `core/ask.py` chunks notes, guides, sheets, Learn paths and Learn material text
 (by heading / slide / page), ranks them with offline BM25, and sends the top chunks (≤ `CONTEXT_CHARS`) to
 `claude -p` with `prompts/ask_notes.md`; answers cite [n]. It skips `Learn/*/chat.md` and saved answers in `Ask/`.
 The UI is `screens/ask.py` (tab key 6). `app.navigate_to(..., line=)` opens notes at the cited spot.
+Desktop (2026-11-20): Ask is not a tab but a chat in Notes (`notes/AskPanel.tsx`: bubble / Ctrl+J, side panel or
+expanded). Scope = folders (default: the open note's folder; state `desktop.ask_scope`). With `folders=`
+`ask.ask` uses a JSON schema (`change_search`, `search_folders`) so Claude can switch the scope; the search then
+reruns once and `Answer.scope` reports it. Without `folders` (the TUI) it's the old plain-text call.
 
 Knowledge web (done 2026-11-10): `core/graph.py` builds the graph (pure data and a force layout), `screens/map.py` and
 `map_canvas.py` draw the 2D Map tab (braille-dot lines, click = select, double-click/Enter = open), and

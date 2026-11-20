@@ -6,6 +6,11 @@
 2. Rank chunks against the question with BM25 (a classic keyword ranking), entirely
    offline, so only the most relevant ~dozen chunks are sent to Claude.
 3. Claude answers using only those sources and cites them as [1], [2], …
+
+The search can be limited to some folders (the scope). Given the list of folders it may pick
+from, Claude can also change the scope itself: when the student asks ("search everything",
+"only my CS201 notes") or the question is clearly about another folder. Then the search runs
+again over the new scope and Claude answers from that (see `ask`).
 """
 
 from __future__ import annotations
@@ -113,17 +118,28 @@ def _chunk_material(text: str) -> list[tuple[str, str]]:
     return [(t, b) for t, b in parts if b]
 
 
-def build_chunks(vault: Vault, scope: Path | None = None) -> list[Chunk]:
-    """Everything searchable in the vault (or under `scope`)."""
+def _scopes(vault: Vault, scope) -> list[Path]:
+    """[] = everything."""
+    items = scope if isinstance(scope, (list, tuple)) else [scope] if scope else []
+    out = [Path(p).resolve() for p in items]
+    return [] if vault.root.resolve() in out else out
+
+
+def build_chunks(vault: Vault, scope: Path | list[Path] | None = None) -> list[Chunk]:
+    """Everything searchable in the vault (or under the scope's folders)."""
     root = vault.root
-    scope = (scope or root).resolve()
+    scopes = _scopes(vault, scope)
     chunks: list[Chunk] = []
+
+    def inside(path: Path) -> bool:
+        path = path.resolve()
+        return not scopes or any(path == s or s in path.parents for s in scopes)
 
     def add(path: Path, title: str, line: int, text: str, kind: str):
         chunks.append(Chunk(len(chunks), path, vault.rel(path), title, line, text, kind, Counter(tokenize(title + " " + text))))
 
     for path in vault.notes():
-        if scope != root and scope not in path.resolve().parents and path.resolve() != scope:
+        if not inside(path):
             continue
         rel_parts = path.relative_to(root).parts
         if path.name == "chat.md" and rel_parts[0] == learn.LEARN_DIR:
@@ -141,7 +157,8 @@ def build_chunks(vault: Vault, scope: Path | None = None) -> list[Chunk]:
             add(path, heading, line, body, kind)
 
     for topic in learn.list_topics(root):
-        if scope != root and scope not in topic.folder.resolve().parents and topic.folder.resolve() != scope:
+        # a topic's materials count when the scope covers the topic (or is inside it)
+        if not inside(topic.folder) and not any(topic.folder.resolve() in s.parents for s in scopes):
             continue
         for file in learn.list_materials(topic):
             try:
@@ -187,6 +204,7 @@ def search(chunks: list[Chunk], query: str, k: int = TOP_K) -> list[Chunk]:
 class Answer:
     text: str
     sources: list[Chunk]  # numbered [1]..[n] in this order
+    scope: list[str] | None = None  # set when Claude changed the search: folders ([] = everything)
 
     def cited(self) -> list[int]:
         """Source numbers the answer actually cites."""
@@ -194,31 +212,83 @@ class Answer:
         return sorted(n for n in nums if 1 <= n <= len(self.sources))
 
 
-def ask(vault: Vault, question: str, history: list[tuple[str, str]] | None = None,
-        scope: Path | None = None, model: str = "sonnet", ask_fn=None) -> Answer:
-    """Answer a question from the vault. `history` = [(question, answer), ...] for follow-ups."""
-    ask_fn = ask_fn or claude.ask
-    history = (history or [])[-HISTORY_TURNS:]
-    chunks = build_chunks(vault, scope)
-    # Follow-ups like "why?" need the previous question's words to find the right notes.
-    query = question + " " + " ".join(q for q, _ in history[-2:])
-    found = search(chunks, query)
+SCOPE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answer": {"type": "string", "description": "The answer in Markdown, citing sources like [1]."},
+        "change_search": {"type": "boolean", "description": "True to search different folders instead."},
+        "search_folders": {"type": "array", "items": {"type": "string"},
+                           "description": "With change_search: the folders to search, from the list given. [] = all notes."},
+    },
+    "required": ["answer", "change_search"],
+}
+SCOPE_RULES = """
+
+You can change which of the student's folders are searched. The folders they have, and which are
+searched now, are listed on stdin. Set "change_search" to true, with "search_folders" (exact names
+from the list; [] means all notes), only when:
+- the student asks for it ("search all my notes", "also look in Biology", "only CS201"), or
+- the question is clearly about a topic in a different folder than the ones searched now, and the
+  sources given don't cover it.
+When you change the search, the sources will be searched again and you'll be asked again, so just
+put a one-line note in "answer". Otherwise leave "change_search" false and answer normally."""
+MAX_FOLDERS_LISTED = 300
+
+
+def _sources(chunks: list[Chunk], query: str) -> list[Chunk]:
     sources, used = [], 0
-    for c in found:
+    for c in search(chunks, query):
         if used + len(c.text) > CONTEXT_CHARS and sources:
             break
         sources.append(c)
         used += len(c.text)
-    blocks = "\n\n".join(f"[{i}] {c.label}\n{c.text}" for i, c in enumerate(sources, 1)) or "(no matching notes)"
+    return sources
+
+
+def ask(vault: Vault, question: str, history: list[tuple[str, str]] | None = None,
+        scope: Path | list[Path] | None = None, model: str = "sonnet", ask_fn=None,
+        folders: list[str] | None = None) -> Answer:
+    """Answer a question from the vault. `history` = [(question, answer), ...] for follow-ups.
+    With `folders` (the vault folders, relative), Claude may change the scope to some of them;
+    the answer then carries the new scope (`Answer.scope`)."""
+    ask_fn = ask_fn or claude.ask
+    history = (history or [])[-HISTORY_TURNS:]
+    # Follow-ups like "why?" need the previous question's words to find the right notes.
+    query = question + " " + " ".join(q for q, _ in history[-2:])
     convo = "\n\n".join(f"Student: {q}\nAssistant: {a}" for q, a in history)
-    stdin = (f"Sources from the student's notes:\n\n{blocks}\n\n"
-             + (f"Conversation so far:\n{convo}\n\n" if convo else "")
-             + f"Question: {question}")
-    reply = ask_fn("Answer the question on stdin using only the sources.", stdin=stdin,
-                   system_prompt=PROMPT.read_text(encoding="utf-8"), model=model).text.strip()
-    if not reply:
+    system = PROMPT.read_text(encoding="utf-8")
+
+    def run(scopes, may_change: bool) -> tuple[Answer, list[str] | None]:
+        sources = _sources(build_chunks(vault, scopes), query)
+        blocks = "\n\n".join(f"[{i}] {c.label}\n{c.text}" for i, c in enumerate(sources, 1)) or "(no matching notes)"
+        stdin = f"Sources from the student's notes:\n\n{blocks}\n\n"
+        if may_change:
+            now = ", ".join(vault.rel(p) for p in _scopes(vault, scopes)) or "all notes"
+            stdin += (f"Searched now: {now}\nTheir folders:\n"
+                      + "\n".join(f"- {f}" for f in folders[:MAX_FOLDERS_LISTED]) + "\n\n")
+        stdin += (f"Conversation so far:\n{convo}\n\n" if convo else "") + f"Question: {question}"
+        result = ask_fn("Answer the question on stdin using only the sources.", stdin=stdin,
+                        system_prompt=system + (SCOPE_RULES if may_change else ""), model=model,
+                        **({"json_schema": SCOPE_SCHEMA} if may_change else {}))
+        data = result.structured if isinstance(result.structured, dict) else None
+        text = str(data.get("answer", "")) if data else result.text
+        change = None
+        if data and data.get("change_search"):
+            known = {f.casefold(): f for f in folders or []}
+            wanted = [str(f).strip().strip("/") for f in data.get("search_folders") or []]
+            picked = [known[f.casefold()] for f in wanted if f.casefold() in known]
+            if picked or not wanted:  # unknown names only: ignore the change
+                change = picked
+        return Answer(text.strip(), sources), change
+
+    answer, change = run(scope, folders is not None)
+    if change is not None and {p.resolve() for p in _scopes(vault, [vault.root / f for f in change])} \
+            != set(_scopes(vault, scope)):
+        answer, _ = run([vault.root / f for f in change], False)
+        answer.scope = change
+    if not answer.text:
         raise claude.ClaudeError("Claude returned an empty answer. Try again.")
-    return Answer(reply, sources)
+    return answer
 
 
 def save_answer(vault: Vault, question: str, answer: Answer) -> Path:

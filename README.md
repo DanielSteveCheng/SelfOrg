@@ -116,8 +116,8 @@ Clicking a button doesn't move the cursor out of the list or editor you were in.
 | `3` | **Study**: study guides, flashcards (with spaced-repetition review), cheat sheets |
 | `4` | **Learn**: learning paths for new skills + a tutor chat |
 | `5` | **Map**: the knowledge web connecting everything (2D here, 3D in your browser) |
-| `6` | **Ask**: ask questions about your notes; Claude answers with citations |
-| `7` | **Grades**: track scores by weighted category, see your grade and what you need |
+| `6` | **Ask**: ask questions about your notes; Claude answers with citations (in the desktop app, Ask is the chat bubble in Notes) |
+| `7` | **Grades**: track scores by weighted category, see your grade and what you need (key `6` in the desktop app) |
 | `Ctrl+P` | Command palette (search every command, change theme) |
 | `Ctrl+Q` | Quit (saves any unsaved note first) |
 
@@ -180,7 +180,7 @@ Each panel also has its own keys, which work when you've clicked into it.
   - In a small window the radar hides itself so the task list has room. Make the window
     bigger, at least about 125×34, to see it again.
 - **Weather animation**, under the weather report, is a small looping scene for the
-  current conditions: twinkling stars on a clear night, the sun and a bird on a clear
+  current conditions: twinkling stars on a clear night (with the occasional shooting star), the sun and a bird on a clear
   day, drifting clouds, fog, rain, snow, or a thunderstorm with lightning. It stretches
   to fill the space and uses the panel's own background. You can replace any of them
   with your own; see [Weather animations](#weather-animations).
@@ -840,6 +840,26 @@ Letters use the usual US scale (A 93, A- 90, B+ 87, B 83 …). Change `SCALE` in
 `selforg/core/grades.py` if your school's is different. Grades are saved in the vault
 (`_grades.json`), so they sync to your other computers.
 
+#### Terms (semesters)
+
+In the desktop app, classes are grouped by **term** in the class list, newest first. Click a
+term's name to fold it open or closed.
+
+- **When a semester ends:** click **Archive** next to the term (or **Archive term** on the toolbar,
+  or press `a`). Its classes fold away under **Archived** at the bottom, with their grades kept.
+  They no longer sync from Canvas or appear in the weekly review. **Restore** brings them back.
+  Classes from before terms existed sit under **No term**, and archiving them asks which term
+  they were (e.g. *Fall 2026*).
+- **Start the next one:** click **+ Term** (or press `t`), name it (it suggests the next one,
+  e.g. *Spring 2027*) and add its first class. **+ Class** then adds to the newest term, and so do
+  classes imported from Canvas or a syllabus.
+- **Rename** next to a term renames it. Use another term's name to merge the two. To move one
+  class, **Edit** it (`e`) and change its term.
+- Class names must be unique across all terms, because Canvas and syllabus imports find a class
+  by its name. Use e.g. *Calc I (Fall 2026)* if you retake a class.
+
+The terminal app shows each class's term, with archived classes dimmed at the end of the list.
+
 #### Grades from Canvas (desktop app)
 
 If Canvas is set up (Today → **Canvas**), click **Canvas** on the Grades toolbar. SelfOrg reads
@@ -881,10 +901,11 @@ won't create duplicates.
 
 ## Desktop app (preview)
 
-A desktop version of SelfOrg (Electron + React) has **every tab**: Today, Notes, Study, Learn,
-Map, Ask and Grades. It uses the same vault, the same settings file and the same Python code as
-the terminal app, so you can use both and switch any time. The keys are the same as in the
-terminal app (see each tab above), and every action also has a button.
+A desktop version of SelfOrg (Electron + React) has everything the terminal app has: Today, Notes,
+Study, Learn, Map and Grades (keys `1`–`6`), with **Ask** built into Notes as a chat. It uses the same
+vault, the same settings file and the same Python code as the terminal app, so you can use both and
+switch any time. The keys are the same as in the terminal app (see each tab above), and every action
+also has a button.
 
 **Set up (once):** you need [Node.js](https://nodejs.org) 20 or newer as well as the Python setup above.
 
@@ -898,9 +919,26 @@ npm install
 
 What's different from the terminal app:
 
-- **Text size and theme:** **A−** / **A+** and **☾ / ☀** in the top-right change the font size and
-  switch between dark and light. They're saved for this computer. A full settings page (fonts, colors,
-  layout) is coming.
+- **Window:** there's no Windows title bar. The tab bar is the title bar: drag its empty space to move
+  the window (double-click it to maximize, or drag it to a screen edge to snap). The **—  ☐  ✕** buttons
+  at the top right minimize, maximize / restore and close.
+- **Settings** (**⚙** in the top-right, or `Ctrl+,`): everything in one place, grouped by tab.
+  - **General:** theme, accent color, text size, corner roundness and fonts; the Claude model;
+    notifications; where your vault and settings file are.
+  - **Today:** your name, weather location, units and refresh, Fidelity import, stock refresh,
+    calendars and Canvas.
+  - **Notes:** live preview, Ask's default search, and the speech-to-text model.
+  - **Study & Learn:** the Claude model, and installing SelfOrg's skills into Claude Code.
+  - **Grades:** Canvas.
+  
+  Changes save as you make them and apply right away. Settings that belong to this computer go in
+  your settings file (`config.toml`): only the lines you change are rewritten, so your own comments
+  stay. **A−** / **A+** and **☾ / ☀** in the top-right are shortcuts for text size and theme.
+- **Stocks from Fidelity:** in Fidelity, open **Positions** and click the download button to get a
+  `.csv`. Then click **Import** in the Stocks panel (or press `i`) and pick it. Every ticker you hold is
+  added once. Cash and money market (`SPAXX**`), options and pending activity are skipped, and
+  `BRK.B` becomes `BRK-B`. Only the symbols are read; your amounts aren't kept anywhere. Other brokers'
+  exports with a Symbol column work too.
 - **Today:**
   - The calendar has **Day · Week · Month** buttons, and **‹ ›** step by day, week or month.
   - Drag across the day or week view to create an event, or click an empty time in the day view
@@ -909,6 +947,20 @@ What's different from the terminal app:
     a ⚑ due date jumps to its day.
   - **Tab** moves between events, and **Enter** / **e** / **d** work on the focused one.
   - Deleting a task shows **Undo** for a few seconds.
+  - The Tasks and Stocks toolbars are small icons (hover one to see what it does and its key). Tick a
+    task's checkbox (or press `Space`) to mark it done.
+  - **Checklists:** a task can have its own list, e.g. *Pack for the trip* with *Toothbrush*, *Charger*,
+    *Passport*. Select the task and click the bullet-list icon (or press `l`), type an item and press
+    Enter. The box stays open for the next one; `Esc` when you're done.
+    - Tick items with their small boxes. The task shows its progress, like **☑ 2/5**.
+    - Double-click an item (or focus it and press `e`) to edit it. **✕** (or `Delete`) removes it, with Undo.
+    - Ticking the task itself folds its list, and unticking it opens the list again. A finished list (every
+      item ticked) folds away too. Selecting the task later opens its list again.
+      The little arrow at the right of the task (or `→` / `←` in the list) opens or folds any list by hand.
+    - In the day's file the items are indented checkboxes under the task, so they also work in Obsidian.
+      The terminal app shows them under the task.
+  - **Reorder tasks by dragging** them. A line shows where the task will go. **↑ / ↓** and
+    `Shift+↑/↓` still work.
   - The weather animation plays in the greeting card, scaled to fill it. It's the same scenes as the
     terminal, and your own files in `_animations/` work too. In dev mode (`npm run dev`), click it to
     preview every scene.
@@ -931,9 +983,20 @@ What's different from the terminal app:
   [Grades from Canvas](#grades-from-canvas-desktop-app)).
 - **Recording lectures:** 🎙 Record with a live transcript, see [Recording lectures](#recording-lectures-desktop-app).
 - **Tabs:** the highlight slides to the tab you pick.
+- **Ask (in Notes):** click the **speech bubble** in the bottom-right corner of Notes (or `Ctrl+J`).
+  A chat opens on the right, next to your note.
+  - Citations like **[1]** are links: click one and the note opens beside the chat, at the cited
+    spot. **Sources** under each answer lists everything Claude was given.
+  - **⤢** expands the chat to the whole tab, with the sources in their own panel. **⤡** or `Esc`
+    shrinks it back.
+  - **What it searches:** by default, the **open note's folder**. The chip above the chat shows it.
+    Click the chip, or **⋯ → Search in…**, to pick **All notes** or tick any folders. You can also just
+    ask: *"search all my notes"* or *"look in Biology too"*. Claude switches the search and says so in
+    the chat. Change the default in Settings → Notes.
+  - **⋯** also has **Save answer as a note** (`Ctrl+S`), **New chat** and **Close**. Closing keeps the
+    conversation until you start a new chat.
 - **Ask and the Learn tutor:** replies are formatted (bold, lists, headings, code, tables) instead of
   showing `**` and `#` symbols. `[[links]]` in them open the note.
-- **Ask:** citations like **[1]** are links. Click one to open that note at the cited spot.
 - **Notifications and syncing:** while the desktop app is open, it sends the same reminders as the
   terminal app. It also syncs subscribed calendars and Canvas every 30 minutes.
 
@@ -942,7 +1005,7 @@ What's different from the terminal app:
 ```
 SelfOrg Vault/
   _tasks/
-    2026-11-10.md      # one file per day, Markdown checkboxes
+    2026-11-10.md      # one file per day, Markdown checkboxes (indented ones = a task's checklist)
   _calendar/
     2026-11.md         # one file per month of one-off events
     recurring.md       # repeating events (one line per series)

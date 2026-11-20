@@ -16,6 +16,7 @@ import { ExportDialog, SearchDialog, TagsDialog, TrashDialog } from "./dialogs";
 import FolderTree, { findNode, type TreeHandle } from "./FolderTree";
 import type { TreeNode } from "../types";
 import { readSyllabus, SyllabusReviewDialog } from "../syllabus/SyllabusDialog";
+import AskPanel, { type Source } from "./AskPanel";
 
 interface NoteFile {
   path: string;
@@ -52,6 +53,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
   const [player, setPlayer] = useState<null | { path: string; at: number; n: number }>(null);
   const audioEl = useRef<HTMLAudioElement>(null);
   const [confirmAccept, setConfirmAccept] = useState(false);
+  const [ask, setAsk] = useState<"closed" | "side" | "full">("closed"); // the Ask chat (bubble, bottom right)
 
   const editor = useRef<EditorHandle>(null);
   const tree = useRef<TreeHandle>(null);
@@ -493,6 +495,12 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
     if (e.defaultPrevented) return; // the editor already handled it (its own ctrl+R / ctrl+S)
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    if (ctrl && !e.shiftKey && k === "j") {
+      e.preventDefault();
+      setAsk((a) => (a === "closed" ? "side" : "closed"));
+      if (ask !== "closed") requestAnimationFrame(() => (note ? editor.current?.focus() : tree.current?.focus()));
+      return;
+    }
     if (ctrl && e.shiftKey && k === "m") {
       e.preventDefault();
       return actions.record();
@@ -514,9 +522,20 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
 
   const run = (cmd: Parameters<EditorHandle["run"]>[0]) => editor.current?.run(cmd);
 
+  const openSource = useCallback((s: Source) => {
+    if (s.kind === "material") return void desktop.openPath(vaultPath(s.path)); // slides / PDFs open in their app
+    setAsk((a) => (a === "full" ? "side" : a)); // show the note next to the chat
+    void openNote(s.path, s.line >= 0 ? s.line : undefined);
+  }, [openNote, vaultPath]);
+
+  const cols = ask === "full" ? "grid-cols-1"
+    : ask === "side" ? "grid-cols-[minmax(200px,17rem)_minmax(0,1fr)_minmax(300px,26rem)]"
+    : "grid-cols-[minmax(240px,20rem)_minmax(0,1fr)]";
+
   return (
-    <div className="grid h-full grid-cols-[minmax(240px,20rem)_minmax(0,1fr)] gap-3 p-3" onKeyDown={onKeyDown}>
+    <div className={`relative grid h-full gap-3 p-3 ${cols}`} onKeyDown={onKeyDown}>
       <Panel
+        className={ask === "full" ? "hidden" : ""}
         label="Folders"
         title="Notes"
         toolbar={
@@ -573,7 +592,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
         />
       </Panel>
 
-      <div className={`grid min-h-0 gap-3 ${organize ? "grid-cols-2" : "grid-cols-1"}`}>
+      <div className={`grid min-h-0 gap-3 ${organize ? "grid-cols-2" : "grid-cols-1"} ${ask === "full" ? "hidden" : ""}`}>
         <Panel
           label="Note"
           title={
@@ -679,6 +698,32 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
           </Panel>
         )}
       </div>
+
+      <div className={ask === "closed" ? "hidden" : "flex min-h-0 min-w-0 flex-col *:flex-1"}>
+        <AskPanel
+          mode={ask}
+          noteFolder={note ? parentOf(note.path) : ""}
+          onMode={(m) => {
+            setAsk(m);
+            if (m === "closed") requestAnimationFrame(() => (note ? editor.current?.focus() : tree.current?.focus()));
+          }}
+          onOpenSource={openSource}
+        />
+      </div>
+      {ask === "closed" && (
+        <button
+          onClick={() => setAsk("side")}
+          title="Ask your notes (Ctrl+J)"
+          aria-label="Ask your notes"
+          className="absolute right-6 bottom-6 z-20 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-on-accent shadow-lg shadow-black/30 transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-fg"
+        >
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            {/* a round bubble centered in the button (12, 11.5), a small tail at the lower left, and three dots in its middle */}
+            <path d="M20 11.5A8 8 0 0 1 8.3 18.6L4.5 20l.57-4.5A8 8 0 1 1 20 11.5Z" />
+            <path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" strokeWidth="2.6" />
+          </svg>
+        </button>
+      )}
 
       {prompt && (
         <PromptDialog

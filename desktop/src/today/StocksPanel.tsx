@@ -2,10 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
+import { icons } from "../components/icons";
 import { ChoiceDialog, Empty, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { useApp } from "../context";
 import type { Quote } from "../types";
 import { isTyping, useInterval, handleKeys } from "../util";
+import { importPositions } from "./importPositions";
 
 export default function StocksPanel({ active }: { active: boolean }) {
   const toast = useToast();
@@ -56,6 +58,9 @@ export default function StocksPanel({ active }: { active: boolean }) {
       listRef.current?.focus();
       if (added.length) await saveList([...symbols, ...added]);
     },
+    importFile: async () => {
+      if (await importPositions(toast)) await refresh();
+    },
     remove: () => {
       if (symbols[sel]) setRemoving(symbols[sel]); // asks first
     },
@@ -77,6 +82,7 @@ export default function StocksPanel({ active }: { active: boolean }) {
       r: () => void refresh(),
       o: actions.open,
       Enter: actions.open,
+      i: () => void actions.importFile(),
     };
     handleKeys(e, map);
   };
@@ -95,11 +101,13 @@ export default function StocksPanel({ active }: { active: boolean }) {
       onKeyDown={onKeyDown}
       right={
         <Toolbar
+          className="flex-nowrap gap-0"
           items={[
-            ["＋", actions.add, "Add a ticker (n or +)"],
-            ["Remove", actions.remove, "Remove the selected ticker (d)"],
-            ["↻", () => void refresh(), "Refresh (r)"],
-            ["Open", actions.open, "Open in the browser (o)"],
+            [icons.plus, actions.add, "Add a ticker (n or +)", "Add"],
+            [icons.minus, actions.remove, "Remove the selected ticker (d)", "Remove"],
+            [icons.import, () => void actions.importFile(), "Import a positions file: in Fidelity, Positions → Download (.csv) (i)", "Import"],
+            [icons.refresh, () => void refresh(), "Refresh (r)", "Refresh"],
+            [icons.external, actions.open, "Open in the browser (o)", "Open"],
           ]}
         />
       }
@@ -131,7 +139,7 @@ export default function StocksPanel({ active }: { active: boolean }) {
           />
         </form>
       )}
-      <ul ref={listRef} tabIndex={0} role="listbox" aria-label="Stocks" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 outline-none">
+      <ul ref={listRef} tabIndex={0} role="listbox" aria-label="Stocks" className="min-h-0 flex-1 overflow-y-auto px-1.5 pt-1 pb-2 outline-none">
         {quotes && quotes.length === 0 && <Empty>No tickers. Press n to add one.</Empty>}
         {(quotes ?? []).map((q, i) => (
           <li

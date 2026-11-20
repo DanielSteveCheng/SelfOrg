@@ -1,0 +1,16 @@
+﻿Account Number,Account Name,Symbol,Description,Quantity,Last Price,Last Price Change,Current Value,Today's Gain/Loss Dollar,Today's Gain/Loss Percent,Total Gain/Loss Dollar,Total Gain/Loss Percent,Percent Of Account,Cost Basis Total,Average Cost Basis,Type
+Z12345678,Individual,SPAXX**,HELD IN MONEY MARKET,,,,$1520.33,,,,,4.12%,,,Cash,
+Z12345678,Individual,AAPL,APPLE INC,10,$229.87,+$1.12,$2298.70,+$11.20,+0.49%,+$498.70,+27.70%,6.23%,$1800.00,$180.00,Margin,
+Z12345678,Individual,VTI,VANGUARD INDEX FDS VANGUARD TOTAL STK MKT ETF,25,$288.11,-$0.40,$7202.75,-$10.00,-0.14%,+$1202.75,+20.05%,19.52%,$6000.00,$240.00,Cash,
+Z12345678,Individual,BRK.B,BERKSHIRE HATHAWAY INC DEL CL B NEW,3,$470.20,+$2.00,$1410.60,+$6.00,+0.43%,+$210.60,+17.55%,3.82%,$1200.00,$400.00,Cash,
+Z12345678,Individual, -AAPL250117C250,AAPL JAN 17 2025 $250 CALL,1,$1.20,,$120.00,,,,,0.33%,,,Margin,
+Z12345678,Individual,Pending Activity,,,,,$-45.00,,,,,,,,,
+X98765432,ROTH IRA,FXAIX,FIDELITY 500 INDEX FUND,12.5,$200.10,+$0.50,$2501.25,,,,,,,,Cash,
+X98765432,ROTH IRA,AAPL,APPLE INC,2,$229.87,+$1.12,$459.74,,,,,,,,Cash,
+X98765432,ROTH IRA,FCASH**,HELD IN FCASH,,,,$88.00,,,,,,,,Cash,
+
+"The data and information in this spreadsheet is provided to you solely for your use and is not for distribution. The spreadsheet is provided for informational purposes only."
+
+"Brokerage services are provided by Fidelity Brokerage Services LLC (FBS), 900 Salem Street, Smithfield, RI 02917. Custody and other services provided by National Financial Services LLC (NFS), Member NYSE, SIPC. Both are Fidelity Investments companies."
+
+"Date downloaded Nov-20-2026 3:15 p.m ET"

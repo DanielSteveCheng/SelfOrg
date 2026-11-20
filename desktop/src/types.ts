@@ -9,6 +9,12 @@ export interface Task {
   due: string | null;
   source: string; // Canvas item key, e.g. "assignment-7"
   body: string; // text plus tokens, for editing ("Essay !high due:2026-11-20")
+  items: SubItem[]; // its checklist (indented checkboxes under it in the day's file)
+}
+
+export interface SubItem {
+  text: string;
+  done: boolean;
 }
 
 export interface TaskList {
@@ -119,7 +125,11 @@ export interface Config {
   temperature_unit: string;
   weather_refresh_minutes: number;
   notifications: boolean;
+  remind_minutes_before: number;
+  task_reminder_time: string;
+  transcribe_model: string;
   config_path: string;
+  editable: boolean; // false: started without a settings file (PUT /config refuses)
 }
 
 export type CalendarMode = "day" | "week" | "month";

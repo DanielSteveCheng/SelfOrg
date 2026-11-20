@@ -19,10 +19,11 @@ const variants: Record<Variant, string> = {
   ghost: "text-muted hover:text-fg hover:bg-raised",
 };
 
-export function Button({ children, onClick, title, variant = "default", disabled, className = "", type = "button" }: {
+export function Button({ children, onClick, title, variant = "default", disabled, className = "", type = "button", label }: {
   children: ReactNode;
   onClick?: () => void;
   title?: string;
+  label?: string; // accessible name, for icon-only buttons
   variant?: Variant;
   disabled?: boolean;
   className?: string;
@@ -32,6 +33,7 @@ export function Button({ children, onClick, title, variant = "default", disabled
     <button
       type={type}
       title={title}
+      aria-label={label}
       disabled={disabled}
       onClick={onClick}
       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[0.85rem] transition-colors disabled:cursor-default disabled:opacity-40 ${variants[variant]} ${className}`}
@@ -41,8 +43,9 @@ export function Button({ children, onClick, title, variant = "default", disabled
   );
 }
 
-/** [label, action, tooltip]: tooltips name the key, e.g. "Mark done (space)". */
-type ToolItem = [ReactNode, () => void, string] | null;
+/** [label, action, tooltip, name?]: tooltips name the key, e.g. "Mark done (space)". Give icon-only
+ * buttons a short name (what screen readers say). */
+type ToolItem = [ReactNode, () => void, string, string?] | null;
 
 export function Toolbar({ items, className = "" }: { items: ToolItem[]; className?: string }) {
   return (
@@ -51,7 +54,7 @@ export function Toolbar({ items, className = "" }: { items: ToolItem[]; classNam
         item === null ? (
           <span key={i} className="mx-1 h-4 w-px bg-line" />
         ) : (
-          <Button key={i} variant="ghost" title={item[2]} onClick={item[1]}>
+          <Button key={i} variant="ghost" title={item[2]} label={item[3]} onClick={item[1]} className={item[3] ? "px-2" : ""}>
             {item[0]}
           </Button>
         ),
@@ -318,6 +321,7 @@ export interface FormField {
   type?: "text" | "number" | "date";
   hint?: string;
   placeholder?: string;
+  suggestions?: string[]; // offered as you type (a text field you can still type anything into)
 }
 
 /** A small form (the TUI's FormDialog). onOk returns an error message to stay open. */
@@ -360,9 +364,13 @@ export function FormDialog({ title, fields, okLabel = "Save", onOk, onClose }: {
               inputMode={f.type === "number" ? "decimal" : undefined}
               value={values[f.key]}
               placeholder={f.placeholder}
+              list={f.suggestions?.length ? `form-${f.key}-list` : undefined}
               onChange={(e) => { setValues((v) => ({ ...v, [f.key]: e.target.value })); setError(""); }}
               data-autofocus={i === 0 ? true : undefined}
             />
+            {!!f.suggestions?.length && (
+              <datalist id={`form-${f.key}-list`}>{f.suggestions.map((o) => <option key={o} value={o} />)}</datalist>
+            )}
           </Field>
         ))}
         {error && <p className="text-[0.85rem] text-danger">{error}</p>}

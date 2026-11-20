@@ -92,6 +92,8 @@ def gather(vault_root: Path, today: date | None = None) -> Facts:
               and REVIEWS_DIR not in p.relative_to(vault_root).parts]
     f.notes_edited = [vault.rel(p) for _, p in sorted(edited, reverse=True)]
     for course in grades.load(vault_root):
+        if course.archived:
+            continue
         cur = course.current()
         if cur is not None:
             f.grades.append(f"{course.name}: {cur:.1f}% ({grades.letter(cur)})")

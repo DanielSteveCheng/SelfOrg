@@ -101,6 +101,10 @@ function createWindow() {
     backgroundColor: "#16171d",
     title: "SelfOrg",
     autoHideMenuBar: true,
+    // No Windows title bar or frame: the app's own tab bar is the title bar (drag it to move the
+    // window, double-click to maximize), with its own minimize / maximize / close buttons.
+    // The edges still resize and snap (thickFrame stays on).
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -110,6 +114,9 @@ function createWindow() {
     },
   });
   allowMicrophoneOnly(win.webContents.session);
+  // Tell the page when the window is maximized, so the button shows "restore".
+  const sendState = () => win.webContents.send("window-state", { maximized: win.isMaximized() });
+  for (const event of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) win.on(event, sendState);
   // Links open in the normal browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
@@ -126,6 +133,16 @@ function createWindow() {
 }
 
 // ---- IPC for the renderer (see preload.cjs) -------------------------------------------
+// The custom window buttons (the window has no frame).
+const sender = (e) => BrowserWindow.fromWebContents(e.sender);
+ipcMain.handle("window-minimize", (e) => sender(e)?.minimize());
+ipcMain.handle("window-toggle-maximize", (e) => {
+  const w = sender(e);
+  if (w) w.isMaximized() ? w.unmaximize() : w.maximize();
+  return w?.isMaximized() ?? false;
+});
+ipcMain.handle("window-close", (e) => sender(e)?.close());
+ipcMain.handle("window-state", (e) => ({ maximized: sender(e)?.isMaximized() ?? false }));
 ipcMain.handle("api-info", () => ({ base: api.base, token: TOKEN, dev: DEV }));
 ipcMain.handle("open-external", (_e, url) => {
   if (typeof url === "string" && /^https?:\/\//.test(url)) return shell.openExternal(url);

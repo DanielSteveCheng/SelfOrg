@@ -116,6 +116,18 @@ def test_apply_new_course_with_custom_name_and_unlink(tmp_path):
     assert [c.name for c in grades.load(tmp_path)] == ["Psychology"]  # the class stays
 
 
+def test_archived_classes_stop_syncing_and_new_ones_join_the_current_term(tmp_path):
+    grades.save(tmp_path, [grades.Course("Old", term="Fall 2026", archived=True), grades.Course("Math", term="Spring 2027")])
+    found, _ = canvas_grades.fetch_courses(SETTINGS, fetch=fake_fetch)
+    canvas_grades.apply(tmp_path, found, {2}, names={2: "Psychology"})
+    assert grades.load(tmp_path)[-1].term == "Spring 2027"
+    courses = grades.load(tmp_path)
+    courses[-1].archived = True  # archiving is allowed on a Canvas class (it isn't Canvas's data)
+    canvas_grades.save_checked(tmp_path, courses)
+    assert canvas_grades.sync_linked(tmp_path, SETTINGS, fetch=fake_fetch)["courses"] == 0
+    assert canvas_grades.load_links(tmp_path)  # still linked: restoring the term syncs it again
+
+
 def test_not_set_up():
     with pytest.raises(canvas.CanvasError):
         canvas_grades.fetch_courses(canvas.Settings(), fetch=fake_fetch)

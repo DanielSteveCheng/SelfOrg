@@ -214,7 +214,7 @@ def apply(vault_root: Path, plan: Plan, chosen: set[str], course: str | None = N
         courses = grades.load(vault_root)
         target = next((c for c in courses if c.name.lower() == course.lower()), None)
         if target is None:
-            target = grades.Course(course)
+            target = grades.Course(course, term=grades.current_term(courses))
             courses.append(target)
         for item in grade_items:
             if any(c.name.lower() == item.data["category"].lower() for c in target.categories):

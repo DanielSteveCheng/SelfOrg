@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,9 +27,10 @@ USER_ERRORS = (vault.VaultError, events.EventError, grades.GradeError, study_cor
 ALLOWED_ORIGINS = r"^(null|app://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$"
 
 
-def create_app(config: Config, token: str | None = None, *, background: bool = False) -> FastAPI:
+def create_app(config: Config, token: str | None = None, *, background: bool = False,
+               config_path: Path | None = None) -> FastAPI:
     config.vault.mkdir(parents=True, exist_ok=True)
-    ctx = Context(config, vault.Vault(config.vault), token or secrets.token_urlsafe(24))
+    ctx = Context(config, vault.Vault(config.vault), token or secrets.token_urlsafe(24), config_path=config_path)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

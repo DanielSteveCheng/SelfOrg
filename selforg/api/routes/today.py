@@ -6,15 +6,15 @@ import io
 import time as clock
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
 from selforg.api.convert import iso
 from selforg.core import animations, canvas, canvas_grades, radar, stocks, weather
-from fastapi.responses import FileResponse
 
 router = APIRouter(tags=["today"])
 
@@ -110,6 +110,28 @@ def save_watchlist(body: Watch, ctx: Context = Depends(get_ctx)) -> list[str]:
     with ctx.lock:
         stocks.Watchlist(ctx.root).save(out)
     return out
+
+
+class PositionsFile(BaseModel):
+    path: str
+
+
+@router.post("/stocks/import")
+def import_positions(body: PositionsFile, ctx: Context = Depends(get_ctx)) -> dict:
+    """Add every ticker from a brokerage positions .csv (e.g. Fidelity's) to the watchlist.
+    Only the symbols are read; nothing about the positions is kept."""
+    file = Path(body.path)
+    if file.suffix.lower() != ".csv" or not file.is_file():
+        raise HTTPException(400, "Pick the positions .csv file")
+    if file.stat().st_size > 5_000_000:
+        raise HTTPException(400, "That file is too large for a positions list")
+    found, skipped = stocks.symbols_from_positions(file.read_text(encoding="utf-8-sig", errors="replace"))
+    with ctx.lock:
+        watch = stocks.Watchlist(ctx.root)
+        current = watch.load()
+        added = [s for s in found if s not in current]
+        watch.save(current + added)
+    return {"symbols": current + added, "added": added, "already": [s for s in found if s in current], "skipped": skipped}
 
 
 @router.get("/stocks/quotes")

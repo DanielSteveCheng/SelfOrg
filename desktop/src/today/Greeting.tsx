@@ -36,7 +36,8 @@ export default function Greeting({ showRadar, active }: { showRadar: boolean; ac
     }
   }, []);
 
-  useEffect(() => void loadWeather(), [loadWeather]);
+  // (again when Settings changes the location or units)
+  useEffect(() => void loadWeather(), [loadWeather, config.weather_location, config.temperature_unit]);
   useInterval(() => active && void loadWeather(true), config.weather_refresh_minutes * 60_000);
 
   const lat = weather?.lat, lon = weather?.lon;

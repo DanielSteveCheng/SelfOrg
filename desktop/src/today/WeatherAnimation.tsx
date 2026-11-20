@@ -88,9 +88,11 @@ export default function WeatherAnimation({ code, isDay, active }: { code: number
     >
       <span ref={probe} className="invisible absolute font-mono" style={{ fontSize: PROBE_PX }}>MMMMMMMMMM</span>
       {scene?.kind === "image" && scene.file ? (
-        <img src={pageUrl(`/weather/animation/file?name=${encodeURIComponent(scene.file)}`)} alt="" className="h-full w-full object-contain" />
+        <img src={pageUrl(`/weather/animation/file?name=${encodeURIComponent(scene.file)}`)} alt="" className="absolute inset-0 h-full w-full object-contain" />
       ) : (
-        <pre className="m-0 font-mono whitespace-pre" style={{ fontSize: size.font, lineHeight: LINE }}>
+        // Out of the layout (absolute): the scene is redrawn for a new size a moment after a resize,
+        // and until then its old width mustn't hold the page at the old size.
+        <pre className="absolute inset-0 m-0 font-mono whitespace-pre" style={{ fontSize: size.font, lineHeight: LINE }}>
           {lines.map((runs, i) => (
             <div key={i}>
               {runs.length ? runs.map((r, j) => (

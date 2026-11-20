@@ -49,6 +49,79 @@ test("add, tick, edit and delete tasks with the keyboard", async () => {
   await expect(page.getByRole("option", { name: /Write final essay/ })).toBeVisible();
 });
 
+test("a checklist under a task (packing list), and drag to reorder", async () => {
+  const list = page.getByRole("listbox", { name: "Tasks" });
+  await page.keyboard.press("a");
+  await page.keyboard.type("Laundry");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: /Laundry/ })).toBeVisible();
+  await page.keyboard.type("Pack for the trip");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: /Pack for the trip/ })).toHaveAttribute("aria-selected", "true");
+  await list.focus();
+
+  // l opens the item box under the selected task; Enter adds and keeps it open; Esc closes it.
+  await page.keyboard.press("l");
+  await expect(page.getByRole("textbox", { name: "New checklist item" })).toBeFocused();
+  for (const item of ["Toothbrush", "Phone charger", "Passport"]) {
+    await page.keyboard.type(item);
+    await page.keyboard.press("Enter");
+  }
+  await page.keyboard.press("Escape");
+  await expect(list).toBeFocused();
+  const checklist = page.getByRole("list", { name: "Checklist for Pack for the trip" });
+  await checklist.getByRole("checkbox", { name: "Toothbrush" }).click();
+  await expect(page.getByRole("option", { name: /Pack for the trip/ })).toContainText("☑ 1/3");
+  const file = () => vaultFile(`_tasks/${today}.md`).replace(/\r\n/g, "\n"); // (Windows line endings)
+  await expect.poll(file).toContain("- [ ] Pack for the trip\n  - [x] Toothbrush\n  - [ ] Phone charger\n  - [ ] Passport\n");
+
+  // Keyboard on an item: e edits, Delete removes (with Undo).
+  await checklist.getByRole("checkbox", { name: "Phone charger" }).focus();
+  await page.keyboard.press("e");
+  await page.getByRole("textbox", { name: "Edit checklist item" }).fill("USB-C charger");
+  await page.keyboard.press("Enter");
+  await expect.poll(file).toContain("  - [ ] USB-C charger");
+  await checklist.getByRole("checkbox", { name: "Passport" }).focus();
+  await page.keyboard.press("Delete");
+  await expect.poll(file).not.toContain("Passport");
+
+  // Drag "Pack for the trip" above "Laundry".
+  const laundry = page.getByRole("option", { name: /Laundry/ });
+  await page.getByRole("option", { name: /Pack for the trip/ }).dragTo(laundry, { targetPosition: { x: 20, y: 4 } }); // its top half
+  await expect.poll(file).toMatch(/- \[ \] Pack for the trip\n(  - .*\n)+- \[ \] Laundry/);
+
+  // A finished list folds away when another task is selected, and opens again when you select its task.
+  await checklist.getByRole("checkbox", { name: "USB-C charger" }).click();
+  await expect(page.getByRole("option", { name: /Pack for the trip/ })).toContainText("☑ 2/2");
+  await expect(checklist).toBeVisible(); // still selected
+  await laundry.click();
+  await expect(checklist).toBeHidden();
+  await page.getByRole("option", { name: /Pack for the trip/ }).click();
+  await expect(checklist).toBeVisible();
+  // The arrow folds and unfolds it by hand (and ← / → in the list).
+  await page.getByRole("button", { name: "Collapse checklist" }).click();
+  await expect(checklist).toBeHidden();
+  await expect(page.getByRole("button", { name: "Expand checklist" })).toHaveAttribute("aria-expanded", "false");
+  await list.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(checklist).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(checklist).toBeHidden();
+  // Ticking the task itself folds its list; unticking opens it.
+  await page.keyboard.press("ArrowRight");
+  await expect(checklist).toBeVisible();
+  const pack = page.getByRole("option", { name: /Pack for the trip/ });
+  await pack.getByRole("button", { name: "Mark done" }).click();
+  await expect(checklist).toBeHidden();
+  await pack.getByRole("button", { name: "Mark not done" }).click();
+  await expect(checklist).toBeVisible();
+  // Select another task and back: a done task's list opens when selected.
+  await pack.getByRole("button", { name: "Mark done" }).click();
+  await laundry.click();
+  await pack.click();
+  await expect(checklist).toBeVisible();
+});
+
 test("create an event from the keyboard and see it on the calendar", async () => {
   await page.keyboard.press("c");
   const dialog = page.getByRole("dialog", { name: "New event" });

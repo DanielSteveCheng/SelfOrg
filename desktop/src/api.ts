@@ -11,6 +11,13 @@ interface Bridge {
   pickFolder(defaultPath?: string): Promise<string | null>;
   printPage(options: { url: string; pdf?: boolean; name?: string }): Promise<{ file?: string; printed?: boolean; canceled?: boolean; error?: string }>;
   pathForFile(file: File): string;
+  windowControls?: {
+    minimize(): Promise<void>;
+    toggleMaximize(): Promise<boolean>;
+    close(): Promise<void>;
+    state(): Promise<{ maximized: boolean }>;
+    onState(callback: (state: { maximized: boolean }) => void): () => void;
+  };
 }
 
 declare global {
@@ -133,6 +140,9 @@ export async function runJob<T>(path: string, body: unknown = {}): Promise<T> {
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+/** The window's own buttons (the window has no Windows frame). Missing in a plain browser. */
+export const windowControls = () => window.selforg?.windowControls;
 
 export const desktop = {
   openExternal(url: string) {

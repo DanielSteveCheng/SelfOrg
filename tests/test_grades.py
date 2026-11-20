@@ -48,6 +48,21 @@ def test_storage_round_trip(tmp_path):
         grades.parse_number("abc", "Weight")
 
 
+def test_terms(tmp_path):
+    from datetime import date
+    old = Course("Bio", term="Fall 2026", archived=True)
+    cur = [Course("CS201", term="Spring 2027"), Course("Math", term="Spring 2027"), old]
+    assert grades.current_term(cur) == "Spring 2027"  # the newest term that isn't archived
+    assert grades.current_term([old]) == "" and grades.current_term([]) == ""
+    assert [grades.term_name(date(2026, m, 1)) for m in (1, 5, 6, 8, 12)] ==         ["Spring 2026", "Spring 2026", "Summer 2026", "Fall 2026", "Fall 2026"]
+    grades.save(tmp_path, cur)
+    assert [(c.term, c.archived) for c in grades.load(tmp_path)] == [("Spring 2027", False), ("Spring 2027", False), ("Fall 2026", True)]
+    (tmp_path / grades.GRADES_FILE).write_text('[{"name": "Old", "categories": []}]')  # from before terms
+    assert grades.load(tmp_path)[0].term == "" and not grades.load(tmp_path)[0].archived
+    with pytest.raises(grades.GradeError, match="in Fall 2026"):
+        grades.check_names([Course("bio", term="Spring 2027"), *cur][::-1])
+
+
 def test_grades_tab_ui(tmp_path, monkeypatch):
     import tests.test_ui as ui
     from selforg.app import SelfOrgApp

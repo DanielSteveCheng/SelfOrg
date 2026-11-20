@@ -107,7 +107,7 @@ export default function TodayView({ active }: { active: boolean }) {
   );
 
   return (
-    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)] gap-3 p-3" onKeyDown={onKeyDown}>
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-3 p-3" onKeyDown={onKeyDown}>
       <Greeting showRadar={showRadar} active={active} />
       <div className="grid min-h-0 grid-cols-[minmax(300px,27rem)_minmax(0,1fr)] gap-3">
         <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,auto)] gap-3">

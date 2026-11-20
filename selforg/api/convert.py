@@ -7,7 +7,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 
 from selforg.core.events import DEFAULT_COLOR, Event, EventError
-from selforg.core.tasks import PRIORITIES, Task, parse_text
+from selforg.core.tasks import PRIORITIES, SubItem, Task, parse_text
 
 
 def file_version(path: Path) -> str:
@@ -43,17 +43,30 @@ def parse_day(text: str) -> date:
 
 def task_to_json(task: Task) -> dict:
     return {"text": task.text, "done": task.done, "priority": task.priority, "due": iso(task.due),
-            "source": task.source, "body": task.body()}
+            "source": task.source, "body": task.body(),
+            "items": [{"text": i.text, "done": i.done} for i in task.items]}
+
+
+def _items_from_json(raw) -> list[SubItem]:
+    """A task's checklist from the UI (empty lines are dropped; one line each)."""
+    out = []
+    for item in raw or []:
+        text = " ".join(str(item.get("text", "")).split())
+        if text:
+            out.append(SubItem(text, bool(item.get("done"))))
+    return out
 
 
 def task_from_json(data: dict, ref: date | None = None) -> Task:
     """A task from the UI. With "raw" (what the user typed when editing, e.g.
-    "Essay !high due:tomorrow") the tokens are parsed like a new task; "done" is kept."""
+    "Essay !high due:tomorrow") the tokens are parsed like a new task; "done" and the
+    checklist ("items") are kept."""
     if "raw" in data:
         task = parse_text(str(data["raw"]), ref)
         if not task.text:
             raise ValueError("Task text can't be empty")
         task.done = bool(data.get("done"))
+        task.items = _items_from_json(data.get("items"))
         return task
     priority = data.get("priority") or "normal"
     if priority not in PRIORITIES:
@@ -63,7 +76,7 @@ def task_from_json(data: dict, ref: date | None = None) -> Task:
         raise ValueError("Task text can't be empty")
     due = data.get("due")
     return Task(text, bool(data.get("done")), priority, parse_day(due) if due else None,
-                str(data.get("source") or ""))
+                str(data.get("source") or ""), _items_from_json(data.get("items")))
 
 
 # ---- events -------------------------------------------------------------------------

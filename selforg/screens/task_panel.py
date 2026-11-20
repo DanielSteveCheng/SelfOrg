@@ -36,6 +36,13 @@ def render_task(task: Task, today: date) -> Text:
         overdue = not task.done and task.due < today
         label = "today" if task.due == today else task.due.strftime("%b %d")
         line.append(f"  due {label}", style="bold red" if overdue else "cyan")
+    if task.items:  # its checklist (ticked and edited in the desktop app, or in the day's file)
+        ticked = sum(i.done for i in task.items)
+        line.append(f"  ☑ {ticked}/{len(task.items)}", style="green" if ticked == len(task.items) else "dim")
+        for item in task.items:
+            line.append("\n      ")
+            line.append("[x] " if item.done else "[ ] ", style="green" if item.done else "dim")
+            line.append(item.text, style="dim strike" if item.done or task.done else "")
     return line
 
 

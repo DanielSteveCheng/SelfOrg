@@ -55,7 +55,7 @@ def main() -> None:
     if args.vault:
         config.vault = args.vault
     token = os.environ.get("SELFORG_API_TOKEN") or None
-    app = create_app(config, token, background=not args.no_background)
+    app = create_app(config, token, background=not args.no_background, config_path=config_path)
     if token is None:
         print(f"Token: {app.state.ctx.token}", file=sys.stderr)
 

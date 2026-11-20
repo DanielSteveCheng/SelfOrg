@@ -146,9 +146,11 @@ test("click the empty space for the top level; drag and drop moves notes and fol
   // Drag the note into Archive, then the CS201 folder into Archive too.
   await page.getByRole("treeitem", { name: "lec1" }).dragTo(page.getByRole("treeitem", { name: "Archive" }));
   await expect.poll(() => exists("Archive/lec1.md")).toBe(true);
+  await expect(page.getByRole("treeitem", { name: "lec1" })).toHaveAttribute("data-path", "Archive/lec1.md"); // the tree caught up
   expect(exists("CS201/lec1.md")).toBe(false);
   await page.getByRole("treeitem", { name: "CS201" }).dragTo(page.getByRole("treeitem", { name: "Archive" }));
   await expect.poll(() => exists("Archive/CS201")).toBe(true);
+  await expect(page.getByRole("treeitem", { name: "CS201" })).toHaveAttribute("data-path", "Archive/CS201");
   // And the note back out to the top level, by dropping it on the empty space.
   await page.getByRole("treeitem", { name: "lec1" }).dragTo(tree, { targetPosition: { x: box.width / 2, y: box.height - 10 } });
   await expect.poll(() => exists("lec1.md")).toBe(true);

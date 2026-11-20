@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -70,7 +71,7 @@ def test_tasks_add_edit_and_version_conflict(client, vault):
     r = client.post(f"/tasks/{day}", json={"text": "Essay !high due:tomorrow"}).json()
     assert r["tasks"][0] == {"text": "Essay", "done": False, "priority": "high",
                              "due": (TODAY + timedelta(days=1)).isoformat(), "source": "",
-                             "body": f"Essay !high due:{(TODAY + timedelta(days=1)).isoformat()}"}
+                             "body": f"Essay !high due:{(TODAY + timedelta(days=1)).isoformat()}", "items": []}
     assert isinstance(r["version"], str)  # mtime in ns: too big for a JavaScript number
     tasks = r["tasks"]
     tasks[0]["done"] = True
@@ -82,6 +83,12 @@ def test_tasks_add_edit_and_version_conflict(client, vault):
     # A stale version (someone changed the file meanwhile) is refused.
     assert client.put(f"/tasks/{day}", json={"tasks": [], "version": r["version"]}).status_code == 409
     assert client.put(f"/tasks/{day}", json={"tasks": [{"text": "  "}]}).status_code == 400
+    # A checklist under a task (blank items are dropped), kept when the task is edited as raw text.
+    r3 = client.put(f"/tasks/{day}", json={"tasks": [{"text": "Pack", "items": [
+        {"text": "Toothbrush", "done": True}, {"text": "  "}, {"text": "Charger"}]}]}).json()
+    assert r3["tasks"][0]["items"] == [{"text": "Toothbrush", "done": True}, {"text": "Charger", "done": False}]
+    r4 = client.put(f"/tasks/{day}", json={"tasks": [{"raw": "Pack for trip !high", "items": r3["tasks"][0]["items"]}]}).json()
+    assert r4["tasks"][0]["text"] == "Pack for trip" and len(r4["tasks"][0]["items"]) == 2
 
 
 def test_tasks_carry_over_summary_and_due(client):
@@ -351,6 +358,65 @@ def test_ask_and_save(client, vault, monkeypatch):
     assert saved["path"].startswith("Ask/") and "[[bio]]" in (vault / saved["path"]).read_text()
 
 
+def test_import_fidelity_positions(client, vault, tmp_path):
+    client.put("/stocks/watchlist", json={"symbols": ["SPY", "AAPL"]})
+    sample = Path(__file__).parent / "fixtures" / "fidelity_positions.csv"
+    r = client.post("/stocks/import", json={"path": str(sample)}).json()
+    assert r["added"] == ["VTI", "BRK-B", "FXAIX"] and r["already"] == ["AAPL"]
+    assert r["symbols"] == ["SPY", "AAPL", "VTI", "BRK-B", "FXAIX"] == client.get("/stocks/watchlist").json()
+    assert "SPAXX**" in r["skipped"] and "Pending Activity" in r["skipped"] and any("-AAPL" in x for x in r["skipped"])
+    assert client.post("/stocks/import", json={"path": str(sample)}).json()["added"] == []  # again: nothing new
+    other = tmp_path / "notes.csv"
+    other.write_text("name,amount\nlunch,12\n")
+    assert "No Symbol column" in client.post("/stocks/import", json={"path": str(other)}).json()["detail"]
+
+
+def test_settings_change_config_lines_only(vault, tmp_path, monkeypatch):
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text('# mine\nname = "Dan"  # shown in the greeting\nweather_location = ""\n[extra]\nkeep = 1\n')
+    with TestClient(create_app(Config(vault=vault), TOKEN, config_path=cfg_path), headers={"X-SelfOrg-Token": TOKEN}) as c:
+        assert c.get("/config").json()["editable"]
+        r = c.put("/config", json={"values": {"name": "Daniel", "temperature_unit": "celsius", "notifications": False}})
+        assert r.status_code == 200 and r.json()["name"] == "Daniel" and r.json()["temperature_unit"] == "celsius"
+        text = cfg_path.read_text()
+        assert text.startswith('# mine\nname = "Daniel"  # shown in the greeting\n') and "[extra]\nkeep = 1" in text
+        assert text.index("temperature_unit") < text.index("[extra]") and "notifications = false" in text
+        assert c.app.state.ctx.config.name == "Daniel"  # applies right away
+        for bad in ({"vault": "C:/x"}, {"temperature_unit": "kelvin"}, {"task_reminder_time": "8am"},
+                    {"remind_minutes_before": -1}, {"notifications": "yes"}):
+            assert c.put("/config", json={"values": bad}).status_code == 400, bad
+        from selforg.core import skills
+        monkeypatch.setattr(skills, "CLAUDE_SKILLS_DIR", tmp_path / "skills")
+        assert set(c.post("/skills/install").json()["installed"]) == {"flashcards", "cheatsheet"}
+
+
+def test_ask_scope_folders_and_claude_changing_it(client, vault, monkeypatch):
+    for rel, text in {"CS201/hash.md": "# Hashing\nBuckets and load factor.\n",
+                      "Bio/cells.md": "# Cells\nMitochondria and load of energy.\n",
+                      "Math/sets.md": "# Sets\nLoad bearing sets.\n"}.items():
+        (vault / rel).parent.mkdir(parents=True, exist_ok=True)
+        (vault / rel).write_text(text)
+    calls = []
+
+    def fake(prompt, *, stdin, system_prompt, json_schema=None, **_):
+        calls.append(stdin)
+        if json_schema and "everything" in stdin.rsplit("Question:", 1)[-1]:
+            return ClaudeResult("", structured={"answer": "Widening.", "change_search": True, "search_folders": []})
+        return ClaudeResult("", structured={"answer": "Load [1].", "change_search": False}) if json_schema             else ClaudeResult("Everywhere [1].")
+    monkeypatch.setattr(claude, "ask", fake)
+    # Two folders: only their notes are sources. Claude sees the folder list and what's searched.
+    job = finish(client, client.post("/ask", json={"question": "load", "scope": ["CS201", "Bio"]}).json())
+    r = job["result"]
+    assert {s["path"].split("/")[0] for s in r["sources"]} == {"CS201", "Bio"} and r["scope"] is None
+    assert "Searched now: CS201, Bio" in calls[0] and "- Math" in calls[0] and r["text"] == "Load [1]."
+    # The student asks to search everything: Claude changes the scope, and it's asked again over all notes.
+    calls.clear()
+    job = finish(client, client.post("/ask", json={"question": "load, search everything", "scope": ["CS201"]}).json())
+    r = job["result"]
+    assert r["scope"] == [] and r["text"] == "Everywhere [1]." and len(calls) == 2
+    assert {s["path"].split("/")[0] for s in r["sources"]} == {"CS201", "Bio", "Math"}
+
+
 def test_grades(client):
     course = {"name": "CS201", "target": "A", "categories": [
         {"name": "Exams", "weight": 60, "scores": [{"name": "Mid", "earned": 45, "possible": 50}]},
@@ -361,6 +427,14 @@ def test_grades(client):
     assert c["categories"][0]["average"] == pytest.approx(90.0) and c["explain"]
     course["categories"][0]["scores"][0]["possible"] = 0
     assert client.put("/grades", json={"courses": [course]}).status_code == 400
+    # Terms: kept per class; names stay unique across terms; suggested names for new terms.
+    course["categories"][0]["scores"][0]["possible"] = 50
+    old = course | {"term": "Fall 2026", "archived": True}
+    r = client.put("/grades", json={"courses": [old, {"name": "CS301", "term": "Spring 2027"}]}).json()
+    assert [(c["term"], c["archived"]) for c in r["courses"]] == [("Fall 2026", True), ("Spring 2027", False)]
+    assert r["term_now"] and r["term_next"]
+    dup = client.put("/grades", json={"courses": [old, {"name": "cs201", "term": "Spring 2027"}]})
+    assert dup.status_code == 400 and "Fall 2026" in dup.json()["detail"]
 
 
 def test_graph(client, vault):

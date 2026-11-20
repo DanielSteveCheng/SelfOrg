@@ -27,6 +27,7 @@ class Context:
     jobs: Jobs = field(default_factory=Jobs)
     cache: dict = field(default_factory=dict)  # short-lived caches (weather), keyed by name
     lock: threading.Lock = field(default_factory=threading.Lock)
+    config_path: Path | None = None  # config.toml, for the Settings page (None = settings can't be saved)
 
     @property
     def root(self) -> Path:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -19,7 +20,8 @@ router = APIRouter(tags=["insights"])
 class Question(BaseModel):
     question: str
     history: list[tuple[str, str]] = []  # [(question, answer)] for follow-ups
-    scope: str = ""  # a folder to search in ("" = the whole vault)
+    scope: str | list[str] = ""  # folders to search in ("" / [] = the whole vault)
+    may_change_scope: bool = True  # Claude may switch folders (the answer then says which)
 
 
 def _source(ctx: Context, n: int, c: ask_core.Chunk) -> dict:
@@ -27,17 +29,29 @@ def _source(ctx: Context, n: int, c: ask_core.Chunk) -> dict:
             "label": c.label, "text": c.text}
 
 
+def folder_list(ctx: Context) -> list[str]:
+    """Every folder in the vault (relative), not the app's own (names starting with . or _)."""
+    out = []
+    for path in sorted(ctx.root.rglob("*")):
+        rel = path.relative_to(ctx.root)
+        if path.is_dir() and not any(p.startswith((".", "_")) for p in rel.parts):
+            out.append(rel.as_posix())
+    return out
+
+
 @router.post("/ask")
 def ask(body: Question, ctx: Context = Depends(get_ctx)) -> dict:
     """Start a Claude job. Its result is {text, sources, cited}. Save it with POST /ask/save."""
     if not body.question.strip():
         raise HTTPException(400, "Ask something first")
-    scope = ctx.path(body.scope) if body.scope.strip() else None
+    raw = [body.scope] if isinstance(body.scope, str) else body.scope
+    scope = [ctx.path(f) for f in raw if f.strip()]
+    folders = folder_list(ctx) if body.may_change_scope else None
 
     def work(job):
-        answer = ask_core.ask(ctx.vault, body.question, body.history, scope, ctx.model)
+        answer = ask_core.ask(ctx.vault, body.question, body.history, scope, ctx.model, folders=folders)
         job.extra = (body.question, answer)
-        return {"text": answer.text, "cited": answer.cited(),
+        return {"text": answer.text, "cited": answer.cited(), "scope": answer.scope,  # null = unchanged
                 "sources": [_source(ctx, i, c) for i, c in enumerate(answer.sources, 1)]}
 
     return ctx.jobs.submit("ask", work, body.question[:60]).to_json()
@@ -80,7 +94,10 @@ def get_grades(ctx: Context = Depends(get_ctx)) -> dict:
             canvas_info = {k: link.get(k) for k in ("id", "title", "current_score", "current_grade", "synced")}
             canvas_info["categories"] = link.get("categories", [])  # read-only here (Canvas owns them)
         courses.append(_course_json(c) | {"canvas": canvas_info})
-    return {"courses": courses, "scale": [{"letter": letter, "min": low} for letter, low in grades.SCALE]}
+    today = date.today()
+    return {"courses": courses, "scale": [{"letter": letter, "min": low} for letter, low in grades.SCALE],
+            # suggested names: for the term now (naming unsorted classes) and the next one (a new term)
+            "term_now": grades.term_name(today), "term_next": grades.term_name(today + timedelta(weeks=6))}
 
 
 # ---- grades from Canvas ----------------------------------------------------------------
@@ -164,13 +181,14 @@ def _course_from(raw: dict) -> grades.Course:
     target = str(raw.get("target", "A"))
     if target not in {letter for letter, _ in grades.SCALE}:
         raise grades.GradeError(f"Unknown target grade {target}")
-    return grades.Course(name, cats, target)
+    return grades.Course(name, cats, target, str(raw.get("term") or "").strip(), bool(raw.get("archived", False)))
 
 
 @router.put("/grades")
 def put_grades(body: Courses, ctx: Context = Depends(get_ctx)) -> dict:
     """Replace every course (the UI edits a copy and sends it all back)."""
     courses = [_course_from(c) for c in body.courses]
+    grades.check_names(courses)
     with ctx.lock:
         canvas_grades.save_checked(ctx.root, courses)  # classes synced from Canvas are read-only there
     return get_grades(ctx)

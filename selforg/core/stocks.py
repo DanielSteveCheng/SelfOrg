@@ -125,3 +125,45 @@ class Watchlist:
     def save(self, symbols: list[str]) -> None:
         body = "".join(f"- {s}\n" for s in symbols)
         atomic_write(self.path, f"# Stock watchlist\n\n{body}")
+
+
+# ---- importing a brokerage positions file -------------------------------------------------
+# Fidelity: Accounts -> Positions -> Download gives "Portfolio_Positions_<date>.csv". It has a
+# Symbol column, plus rows that aren't stocks: money market / cash ("SPAXX**", "FCASH**"),
+# "Pending Activity", options (" -AAPL250117C150"), and a disclaimer at the end. Other
+# brokers' exports with a Symbol (or Ticker) column work too.
+
+SYMBOL_COLUMNS = ("symbol", "ticker", "ticker symbol")
+
+
+def symbols_from_positions(text: str) -> tuple[list[str], list[str]]:
+    """(tickers in file order, without repeats; things that were skipped) from a positions CSV."""
+    import csv
+
+    lines = text.lstrip("\ufeff").splitlines()
+    start = next((i for i, line in enumerate(lines)
+                  if any(c.strip().strip('"').lower() in SYMBOL_COLUMNS for c in line.split(","))), None)
+    if start is None:
+        raise ValueError("No Symbol column found. Download the positions file from Fidelity "
+                         "(Positions, then the download button) and pick that .csv.")
+    rows = csv.DictReader(lines[start:])
+    column = next(c for c in rows.fieldnames or [] if c.strip().lower() in SYMBOL_COLUMNS)
+    symbols, skipped = [], []
+    for row in rows:
+        raw = (row.get(column) or "").strip()
+        if not raw:
+            continue
+        if raw.endswith("*") or raw.startswith("-") or " " in raw:  # cash / money market, options, notes
+            skipped.append(raw)
+            continue
+        sym = raw.upper()
+        if re.fullmatch(r"[A-Z]{1,5}\.[A-Z]", sym):  # class shares: BRK.B is BRK-B on Yahoo
+            sym = sym.replace(".", "-")
+        try:
+            sym = normalize_symbol(sym)
+        except ValueError:
+            skipped.append(raw)
+            continue
+        if sym not in symbols:
+            symbols.append(sym)
+    return symbols, skipped

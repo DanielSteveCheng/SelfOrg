@@ -73,9 +73,11 @@ class FormDialog(ModalScreen):
 class CourseItem(ListItem):
     def __init__(self, course: Course):
         cur = course.current()
-        label = Text(course.name, style="bold")
+        label = Text(course.name, style="dim bold" if course.archived else "bold")
+        if course.term:
+            label.append(f"  {course.term}{' · archived' if course.archived else ''}", style="dim")
         label.append(f"\n{cur:.1f}% · {grades.letter(cur)}" if cur is not None else "\nno scores yet",
-                     style="green" if cur is not None and cur >= 90 else "dim")
+                     style="green" if cur is not None and cur >= 90 and not course.archived else "dim")
         super().__init__(Label(label))
         self.course = course
 
@@ -179,11 +181,12 @@ class GradesView(ToolbarHost, Horizontal):
         keep = select or (self.course.name if self.course else None)
         lv = self.query_one("#courses", ListView)
         await lv.clear()
-        await lv.extend(CourseItem(c) for c in self.courses)
-        names = [c.name for c in self.courses]
+        shown = sorted(self.courses, key=lambda c: c.archived)  # archived terms last
+        await lv.extend(CourseItem(c) for c in shown)
+        names = [c.name for c in shown]
         if names:
             lv.index = names.index(keep) if keep in names else 0
-            self.course = self.courses[lv.index]
+            self.course = shown[lv.index]
         else:
             self.course = None
         self.show_course()
@@ -273,7 +276,7 @@ class GradesView(ToolbarHost, Horizontal):
                 if any(c.name.lower() == v["name"].lower() for c in self.courses):
                     self.app.notify("You already have a class with that name.", severity="warning")
                     return
-                self.courses.append(Course(v["name"]))
+                self.courses.append(Course(v["name"], term=grades.current_term(self.courses)))
                 self.save()
                 await self.reload(select=v["name"])
 
