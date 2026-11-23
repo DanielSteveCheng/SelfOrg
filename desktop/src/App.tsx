@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { api, errorText, initApi, windowControls } from "./api";
 import { Button } from "./components/ui";
 import { AppContext, type AppInfo, type NavTarget } from "./context";
+import FeedView from "./feed/FeedView";
 import GradesView from "./grades/GradesView";
 import LearnView from "./learn/LearnView";
 import MapView from "./map/MapView";
@@ -20,6 +21,7 @@ const TABS = [
   { id: "learn", label: "Learn" },
   { id: "map", label: "Map" },
   { id: "grades", label: "Grades" },
+  { id: "feed", label: "Feed" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -173,8 +175,10 @@ export default function App() {
                 <LearnView request={requests.learn ?? null} active={tab === "learn"} />
               ) : t.id === "map" ? (
                 <MapView active={tab === "map"} />
-              ) : (
+              ) : t.id === "grades" ? (
                 <GradesView active={tab === "grades"} />
+              ) : (
+                <FeedView active={tab === "feed"} />
               )}
             </div>
           ))}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date
 from pathlib import Path
 
@@ -158,9 +158,16 @@ class FeedEdit(BaseModel):
 
 def _feed_json(root, feed: calendar_sync.Feed) -> dict:
     synced, count = calendar_sync.last_synced(root, feed.id)
+    untimed = []
+    if feed.file:  # enrolled classes with no set time (left off the calendar; you add their times)
+        try:
+            untimed = [asdict(u) for u in calendar_sync.untimed_classes((root / feed.file).read_bytes())]
+        except OSError:
+            pass
     return {"id": feed.id, "name": feed.name, "url": feed.url, "color": feed.color,
             "enabled": feed.enabled, "synced": iso(synced), "events": count,
-            "file": feed.file}  # "" = a subscription; else an imported .ics kept in the vault
+            "file": feed.file,  # "" = a subscription; else an imported .ics kept in the vault
+            "untimed": untimed}
 
 
 @router.get("/feeds")

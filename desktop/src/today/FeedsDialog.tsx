@@ -4,6 +4,7 @@ import { api, desktop, errorText, runJob } from "../api";
 import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls } from "../components/ui";
 import { EVENT_HEX } from "../theme";
+import UntimedDialog from "./UntimedDialog";
 import type { Feed } from "../types";
 
 export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; onChanged(): void }) {
@@ -15,6 +16,7 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<Feed | null>(null);
   const [sel, setSel] = useState(0);
+  const [untimed, setUntimed] = useState<Feed | null>(null); // classes with no set time, to ask about
   const urlRef = useRef<HTMLInputElement>(null);
 
   const load = async () => setFeeds(await api.get<Feed[]>("/calendar/feeds"));
@@ -59,6 +61,7 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
     try {
       const r = await api.post<Feed & { imported: number }>("/calendar/feeds/import", { path: file, name, color });
       toast(`Imported ${r.name}: ${r.imported} events.`, { kind: "success" });
+      if (r.untimed.length) setUntimed(r); // enrolled classes with no set time: ask to add them
       await load();
       onChanged();
     } catch (err) {
@@ -134,6 +137,11 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
               <span className="text-muted">
                 {f.file ? `from file · ${f.events} events` : f.synced ? `${f.events} events · ${new Date(f.synced).toLocaleString()}` : "not synced yet"}
               </span>
+              {f.untimed?.length > 0 && (
+                <Button variant="ghost" onClick={() => setUntimed(f)} title="Classes in this file with no meeting time (not on the calendar)">
+                  {f.untimed.length} without times…
+                </Button>
+              )}
               {f.file && (
                 <Button variant="ghost" onClick={() => void importFile(undefined, f.name)} title="Import a newer file for this calendar (e.g. next term's schedule)">
                   Replace…
@@ -171,6 +179,9 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
           </Button>
         </div>
       </form>
+      {untimed && (
+        <UntimedDialog calendar={untimed.name} classes={untimed.untimed} onClose={() => setUntimed(null)} onAdded={onChanged} />
+      )}
       {removing && (
         <ChoiceDialog
           title="Remove calendar"

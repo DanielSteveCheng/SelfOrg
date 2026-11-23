@@ -17,6 +17,7 @@ import FolderTree, { findNode, type TreeHandle } from "./FolderTree";
 import type { TreeNode } from "../types";
 import { readSyllabus, SyllabusReviewDialog } from "../syllabus/SyllabusDialog";
 import AskPanel, { type Source } from "./AskPanel";
+import { type Found, FoundItems } from "./FoundItems";
 
 interface NoteFile {
   path: string;
@@ -47,7 +48,11 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
   const [dialog, setDialog] = useState<null | "search" | "trash" | "export" | { tags: string } | { generate: GenerateRequest }>(null);
   const [syllabus, setSyllabus] = useState<{ jobId: string; plan: Parameters<typeof SyllabusReviewDialog>[0]["plan"] } | null>(null);
   // Organize (the whole note) or notes from a recording's transcript (blockId set).
-  const [organize, setOrganize] = useState<null | { path: string; source: string; text: string | null; html: string; busy: boolean; blockId?: string }>(null);
+  const [organize, setOrganize] = useState<null | {
+    path: string; source: string; text: string | null; html: string; busy: boolean; blockId?: string;
+  }>(null);
+  // "Found …" prompts from a recording: their own panel, so inserting or closing the notes keeps them.
+  const [found, setFound] = useState<null | { path: string; blockId: string; audio: string; items: Found[]; n: number }>(null);
   const [rec, setRec] = useState<null | { blockId: string; status: string; waiting: number; seconds: number; level: number }>(null);
   const recorder = useRef<{ recorder: Recorder; session: string; blockId: string; audio: string; note: string; queue: Promise<void>; waiting: number } | null>(null);
   const [player, setPlayer] = useState<null | { path: string; at: number; n: number }>(null);
@@ -299,11 +304,15 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
     },
     record: () => void (recorder.current ? stopRecording() : startRecording()),
     /** Claude: notes from a transcript block, shown side by side like Organize. */
-    cleanup: async (blockId: string) => {
+    cleanup: async (blockId: string, again = false) => {
       const path = noteRef.current?.path;
       if (!path) return;
       await saveNow();
       setOrganize({ path, source: draft.current, text: null, html: "", busy: true, blockId });
+      if (!again) { // "Try again" only rewrites the notes: the Found prompts (some maybe added already) stay
+        void findSchedule(path, blockId);
+        void updateGuide(path, blockId);
+      }
       try {
         const r = await runJob<{ text: string }>("/transcribe/cleanup", { path, block_id: blockId });
         const { html } = await api.post<{ html: string }>("/notes/render", { text: r.text, title: "Notes" });
@@ -462,6 +471,37 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
     toast(`Saved as ${path}. Your original note is unchanged.`);
   };
 
+  /** Due dates, quizzes, office hours... in a recording, shown as "Found …" prompts next to the notes. */
+  const findSchedule = async (path: string, blockId: string) => {
+    try {
+      const r = await runJob<{ items: Found[]; audio: string }>("/transcribe/find", { path, block_id: blockId });
+      if (r.items.length) setFound((f) => ({ path, blockId, audio: r.audio, items: r.items, n: (f?.n ?? 0) + 1 }));
+      else toast("Nothing to schedule was mentioned in this recording.");
+    } catch (err) {
+      toast(errorText(err), { kind: "warning", title: "Couldn't look for due dates" });
+    }
+  };
+
+  /** Add what's new in the recording to the note's study guide (in the speaker's words). Once per
+   * transcript per session, so "Notes with Claude" again doesn't keep rewriting it. */
+  const guided = useRef(new Set<string>());
+  const updateGuide = async (path: string, blockId: string) => {
+    const key = `${path}#${blockId}`;
+    if (guided.current.has(key)) return;
+    guided.current.add(key);
+    try {
+      const r = await runJob<{ path: string; created: boolean }>("/transcribe/guide", { path, block_id: blockId });
+      await loadTree();
+      toast(`${r.created ? "Started a study guide" : "Added the new material to the study guide"}: ${r.path}`, {
+        kind: "success", timeout: 12000,
+        action: { label: "Open in Study", run: () => navigate({ kind: "study", path: r.path }) },
+      });
+    } catch (err) {
+      guided.current.delete(key);
+      toast(errorText(err), { kind: "warning", title: "Couldn't update the study guide" });
+    }
+  };
+
   const studyDone = async (r: { kind: StudyKind; path: string }) => {
     await loadTree();
     toast(`Made ${KIND_LABEL[r.kind]}: ${r.path}`, {
@@ -592,7 +632,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
         />
       </Panel>
 
-      <div className={`grid min-h-0 gap-3 ${organize ? "grid-cols-2" : "grid-cols-1"} ${ask === "full" ? "hidden" : ""}`}>
+      <div className={`grid min-h-0 gap-3 ${organize || found ? "grid-cols-2" : "grid-cols-1"} ${ask === "full" ? "hidden" : ""}`}>
         <Panel
           label="Note"
           title={
@@ -675,9 +715,32 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
           )}
         </Panel>
 
+        {(organize || found) && (
+        <div className="flex min-h-0 min-w-0 flex-col gap-3">
+        {found && (
+          <Panel
+            label="To schedule"
+            title="Found in the recording"
+            className={organize ? "max-h-[50%] shrink-0" : "flex-1"}
+            right={<Toolbar items={[["✕ Close", () => setFound(null), "Hide these (nothing more is added)"]]} />}
+            bodyClass="overflow-auto"
+          >
+            <FoundItems
+              key={`${found.path}#${found.blockId}#${found.n}`}
+              items={found.items}
+              onDone={() => setFound(null)}
+              onPlay={(t) => {
+                if (noteRef.current?.path !== found.path) return toast("Open the note to play its recording.", { kind: "warning" });
+                const p = t.replace(/[[\]]/g, "").split(":").map(Number);
+                playAt(found.audio, p.reduce((s, x) => s * 60 + x, 0));
+              }}
+            />
+          </Panel>
+        )}
         {organize && (
           <Panel
             label="Organized version"
+            className="flex-1"
             title={organize.blockId ? "Notes from the recording" : "Organized by Claude"}
             right={
               <Toolbar
@@ -686,7 +749,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
                     ? ["✓ Insert below the transcript", acceptOrganized, "Add these notes under the transcript (Ctrl+Z undoes it)"]
                     : ["✓ Accept", () => (draft.current !== organize.source ? setConfirmAccept(true) : acceptOrganized()), "Replace your note (Ctrl+Z undoes it)"],
                   ["Save as new", () => void saveOrganizedAsNew(), organize.blockId ? "Save them as a separate note, “(notes)”" : "Keep your note; save this next to it as “(organized)”"],
-                  ["↻ Try again", () => void (organize.blockId ? actions.cleanup(organize.blockId) : actions.organize(organize.path)), "Ask for another version"],
+                  ["↻ Try again", () => void (organize.blockId ? actions.cleanup(organize.blockId, true) : actions.organize(organize.path)), "Ask for another version"],
                   ["✕ Close", () => setOrganize(null), "Discard this version"],
                 ]}
               />
@@ -696,6 +759,8 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
             {organize.busy ? <Empty>{organize.blockId ? "Claude is writing notes from the transcript… (about 20–60 seconds)" : "Claude is organizing your note… (about 15–40 seconds)"}</Empty>
               : <HtmlPage html={organize.html} onWiki={() => {}} label="Organized preview" />}
           </Panel>
+        )}
+        </div>
         )}
       </div>
 

@@ -67,11 +67,27 @@ auto-updates, next), `docs/mobile-plan.md`.
   `.ics` files (e.g. a school's class schedule export) import as a feed with `Feed.file` (a copy in
   `_calendar/files/`, read instead of fetched; same name = replace; remove = to Trash): `calendar_sync.import_file`,
   API `POST /calendar/feeds/import`, TUI Calendars `i` (the generalized `FilePickerDialog`).
+  Every computer syncs the same feeds, so `sync_feed` rewrites a cache only when its events changed (this
+  computer's sync time goes in state.json `calendar_synced`), and `CalendarStore.imported` reads only ids in
+  feeds.json (OneDrive conflict copies like `<id>-LapPotato.md` would show every event twice).
+  Class-schedule quirks (`calendar_sync`): a weekly rule's DTSTART on a day not in BYDAY is excluded (PeopleSoft
+  starts every class on the first day of term), and untimed classes (date-only, zero length) are left off the
+  calendar and listed by `untimed_classes` (API `untimed` on file feeds; desktop `UntimedDialog` offers "Add times…").
+  Edits never lose an event: `CalendarStore.replace` is one write within a file, else add-then-remove with
+  rollback, and `files.atomic_write` retries while OneDrive locks a file (`FileBusyError` → 503 with a clear message).
   Sync runs as a worker in `CalendarPanel.start_sync` on start (if stale) and every 30 min. The UI is
   `screens/calendar_feeds.py`. Tests pin `calendar_sync.LOCAL_TZ` and pass a fake `fetch`.
   **Pending:** two-way sync (OAuth: Google Calendar API / Microsoft Graph; needs a `uid` on `Event`).
 
 ## Study tab and skills
+- `skills/schedule-finder` (rules.md + found.schema.json) is used by `core/schedule_finder.py`: after "Notes with
+  Claude" on a recording, `POST /transcribe/find` lists things to schedule (relative dates counted from the
+  recording's `YYYYMMDD-HHMMSS` audio name) and `notes/FoundItems.tsx` asks before adding each one as a task or
+  event (its own "To schedule" panel, so inserting the notes keeps it). Each item carries `matches`: similar existing tasks,
+  events or Canvas items (`find_similar`: loose wording, abbreviations, numbers must agree, within 7 days),
+  rechecked on Add via `POST /transcribe/similar`; the card then asks "It's already there" / "Add anyway". `POST /transcribe/guide`
+  (`study.add_transcript_to_guide`, `prompts/transcript_guide.md`) merges the transcript into the note's study guide
+  in the speaker's words. The old guide goes to `.trash` first. The UI runs it once per transcript per session.
 - `skills/flashcards` and `skills/cheatsheet` are real Claude Code skills (SKILL.md + rules + fixed HTML template +
   a stdlib-only build script). The app uses the **same files** (`core/skills.py` loads them) so app-made output
   matches skill-made output. Change behavior in the skill files, not in app code. `selforg --install-skills`
@@ -112,6 +128,18 @@ due-date pseudo-events can't be edited (API `_own()` guard). Canvas-synced class
 (`canvas_grades.save_checked`, used by both the API and the TUI's Grades screen).
 
 Steps 1–5 are done (Today, Notes, Study, Learn, Map).
+
+Feed (done 2026-11-23, desktop only, tab 7): `core/feed.py` searches arXiv + Semantic Scholar (no key), OpenAlex
+(free key in `~/.selforg/feed.json`, never in the vault or API responses) and Google News RSS (only publishers on
+`news_sources`). All GETs via `feed.http_get` (tests: `testing.fake_feed_get`). Articles are never made up:
+Claude only labels (`prompts/feed_label.md`: tags + relevant). Keywords/settings sync in `<vault>/_feed/feed.json`,
+saved articles in `_feed/saved.json`; the found-articles cache is per machine (`~/.selforg/feed_items.json`,
+OneDrive conflicts otherwise; saves re-read it so a long refresh can't drop summaries). Summarize is on request
+(`feed.summarize`: page text from the `<webview>` via `executeJavaScript`, else the OA PDF via pypdf, else the
+abstract; `prompts/feed_summary.md`). Explore = `skills/research-explorer` (rules.md + queries.schema.json) +
+S2 recommendations. Busy (429) sources retry once; remaining failures are `problems` (hover popup in the UI).
+Daily refresh in `api/background.py` (`feed_stale`). The `<webview>` is locked down in `electron/main.cjs`
+(no preload/node, http(s) only, permissions denied, pop-ups to the browser).
 
 Recorded notes (done 2026-11-17, desktop only): `core/transcribe.py` (faster-whisper, local; GPU `large-v3-turbo`
 float16 with CPU `small` int8 fallback; pip CUDA DLLs added via `os.add_dll_directory`; `[mm:ss]` timestamps;

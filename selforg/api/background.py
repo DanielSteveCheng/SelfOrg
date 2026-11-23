@@ -57,6 +57,13 @@ def canvas_stale(ctx: Context, now: datetime) -> bool:
     return last is None or now - last > SYNC_STALE
 
 
+def feed_stale(ctx: Context, now: datetime) -> bool:
+    """The Feed looks for new articles once a day (if it's on and has keywords)."""
+    from selforg.core import feed
+    cfg = feed.load_config(ctx.root)
+    return cfg.daily and bool(cfg.keywords) and feed.is_stale(feed.load_cache(), now)
+
+
 class Background:
     def __init__(self, ctx: Context):
         self.ctx = ctx
@@ -71,6 +78,7 @@ class Background:
 
     def _loop(self) -> None:
         from selforg.api.routes.calendar import start_sync
+        from selforg.api.routes.feed import start_refresh as start_feed
         from selforg.api.routes.today import start_canvas_sync
 
         now = datetime.now()
@@ -78,6 +86,8 @@ class Background:
             start_sync(self.ctx)
         if canvas_stale(self.ctx, now):
             start_canvas_sync(self.ctx)
+        if feed_stale(self.ctx, now):
+            start_feed(self.ctx)
         next_sync = now + SYNC_EVERY
         first = True
         while not self._stop.wait(5 if first else REMINDER_EVERY):
@@ -93,3 +103,5 @@ class Background:
                 from selforg.core import canvas
                 if canvas.load_settings().ready:
                     start_canvas_sync(self.ctx)
+                if feed_stale(self.ctx, datetime.now()):
+                    start_feed(self.ctx)

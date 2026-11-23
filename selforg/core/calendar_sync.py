@@ -31,11 +31,13 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
+from selforg.core import state
 from selforg.core.events import DEFAULT_COLOR, EVENT_COLORS, Event
 from selforg.core.files import atomic_write, atomic_write_bytes, atomic_write_json
 
 FEEDS_FILE = Path("_calendar") / "feeds.json"
 IMPORT_DIR = Path("_calendar") / "_imported"
+SYNCED_KEY = "calendar_synced"  # state.json: {feed id: when this computer last synced it}
 SYNC_PAST = timedelta(days=90)
 SYNC_FUTURE = timedelta(days=400)
 _HEADERS = {"User-Agent": "SelfOrg calendar sync"}
@@ -156,9 +158,16 @@ def last_synced(vault_root: Path, feed_id: str) -> tuple[datetime | None, int]:
     if not m:
         return None, 0
     try:
-        return datetime.fromisoformat(m.group(1)), int(m.group(2))
+        when, count = datetime.fromisoformat(m.group(1)), int(m.group(2))
     except ValueError:
         return None, 0
+    # The header is the last *change* (from any computer); state.json has this computer's last sync.
+    mine = state.load_state().get(SYNCED_KEY)
+    try:
+        mine = datetime.fromisoformat(mine[feed_id]) if isinstance(mine, dict) and feed_id in mine else None
+    except (TypeError, ValueError):
+        mine = None
+    return (max(when, mine) if mine else when), count
 
 
 # ---- download + parse ---------------------------------------------------------------
@@ -190,18 +199,98 @@ def _local(dt: datetime) -> datetime:
     return dt.astimezone(LOCAL_TZ).replace(tzinfo=None) if dt.tzinfo else dt
 
 
+_WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+
+def _skip_off_pattern_starts(cal) -> None:
+    """Class-schedule exports (PeopleSoft and others) start every class on the first day of term and
+    give the real days in the rule, e.g. DTSTART Monday + RRULE BYDAY=TU,TH. The iCalendar standard
+    counts DTSTART as a meeting anyway, which puts a phantom Monday class in week one. When a weekly
+    rule lists its days and DTSTART isn't one of them, that first date is excluded."""
+    for ev in cal.walk("VEVENT"):
+        rule, start = ev.get("RRULE"), ev.get("DTSTART")
+        if not rule or start is None or ev.get("RDATE"):
+            continue
+        rules = rule if isinstance(rule, list) else [rule]
+        if any(str((r.get("FREQ") or [""])[0]).upper() != "WEEKLY" or not r.get("BYDAY") for r in rules):
+            continue
+        days = {re.sub(r"^[+-]?\d*", "", str(d)).upper() for r in rules for d in r.get("BYDAY")}
+        first = start.dt
+        if _WEEKDAYS[first.weekday()] in days:
+            continue
+        ev.add("EXDATE", first)
+
+
+def _is_untimed(ev) -> bool:
+    """A meeting with a date but no time (DTSTART at midnight and no length), as student systems
+    export classes you're enrolled in but that have no set time (lessons "by arrangement")."""
+    start, end = ev.get("DTSTART"), ev.get("DTEND")
+    if start is None:
+        return False
+    if not isinstance(start.dt, datetime):  # a plain date: all-day, unless it lasts zero days
+        return end is not None and end.dt == start.dt
+    if start.dt.time() != time(0):
+        return False
+    return (end is None and not ev.get("DURATION")) or (end is not None and end.dt == start.dt)
+
+
+def _day_of(d) -> date:
+    return d.date() if isinstance(d, datetime) else d
+
+
+@dataclass
+class Untimed:
+    """An enrolled class with no meeting time in the file. The student adds its time by hand."""
+    title: str
+    description: str
+    location: str
+    first: str  # YYYY-MM-DD
+    until: str  # YYYY-MM-DD, or "" when it doesn't repeat
+    days: list[str]  # weekdays from the rule, e.g. ["MO"] ([] = not said)
+
+
+def untimed_classes(ics: bytes) -> list[Untimed]:
+    """The classes in a schedule file that have no set time (they're left off the calendar)."""
+    import icalendar
+
+    try:
+        cal = icalendar.Calendar.from_ical(ics)
+    except Exception:  # noqa: BLE001 - parse_events reports bad files
+        return []
+    out: list[Untimed] = []
+    for ev in cal.walk("VEVENT"):
+        if not _is_untimed(ev) or str(ev.get("STATUS", "")).upper() == "CANCELLED":
+            continue
+        rule = ev.get("RRULE")
+        rule = (rule[0] if isinstance(rule, list) else rule) if rule else None
+        until = ""
+        if rule and rule.get("UNTIL"):
+            u = rule["UNTIL"][0]
+            until = (u.date() if isinstance(u, datetime) else u).isoformat()
+        days = [re.sub(r"^[+-]?\d*", "", str(d)).upper() for d in (rule.get("BYDAY") or [])] if rule else []
+        out.append(Untimed(
+            title=" ".join(str(ev.get("SUMMARY", "") or "(no title)").split()),
+            description=" ".join(str(ev.get("DESCRIPTION", "") or "").split()).title(),
+            location=" ".join(str(ev.get("LOCATION", "") or "").split()),
+            first=_day_of(ev["DTSTART"].dt).isoformat(), until=until, days=days))
+    return out
+
+
 def parse_events(ics: bytes, feed: Feed, start: date, end: date) -> list[Event]:
     import icalendar
     import recurring_ical_events
 
     try:
         cal = icalendar.Calendar.from_ical(ics)
+        _skip_off_pattern_starts(cal)
         occurrences = recurring_ical_events.of(cal, skip_bad_series=True).between(start, end)
     except Exception as err:  # malformed feeds
         raise SyncError(f"Couldn't read that calendar: {err}") from None
     events: list[Event] = []
     for occ in occurrences:
         if str(occ.get("STATUS", "")).upper() == "CANCELLED":
+            continue
+        if _is_untimed(occ):  # a class with no set time: listed by untimed_classes() instead
             continue
         title = " ".join(str(occ.get("SUMMARY", "") or "(no title)").split()) or "(no title)"
         location = " ".join(str(occ.get("LOCATION", "") or "").split())
@@ -255,9 +344,20 @@ def sync_feed(vault_root: Path, feed: Feed, today: date | None = None, fetch=fet
     events = parse_events(data, feed, today - SYNC_PAST, today + SYNC_FUTURE)
     out = vault_root / IMPORT_DIR / f"{feed.id}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
-    header = (f"<!-- synced {datetime.now().isoformat(timespec='seconds')} · {len(events)} events -->\n"
-              f"# {feed.name} (read-only copy of a subscribed calendar; edits here are overwritten)\n\n")
-    atomic_write(out, header + "".join(e.to_line() + "\n" for e in events))
+    now = datetime.now().isoformat(timespec="seconds")
+    body = (f"# {feed.name} (read-only copy of a subscribed calendar; edits here are overwritten)\n\n"
+            + "".join(e.to_line() + "\n" for e in events))
+    try:
+        old = out.read_text(encoding="utf-8").split("\n", 1)[1]
+    except (OSError, IndexError):
+        old = None
+    # Rewrite only when something changed: every computer syncs the same calendars, and two of them
+    # rewriting the same OneDrive file leave conflict copies (e.g. "<id>-LAPTOP.md").
+    if old != body:
+        atomic_write(out, f"<!-- synced {now} · {len(events)} events -->\n" + body)
+    synced = state.load_state().get(SYNCED_KEY)
+    synced = synced if isinstance(synced, dict) else {}
+    state.save_state(SYNCED_KEY, {**synced, feed.id: now})  # this computer's last sync
     return len(events)
 
 

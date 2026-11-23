@@ -70,7 +70,8 @@ def test_app_sends_due_reminders(tmp_path, monkeypatch):
                     break
             app.check_reminders()  # second check: nothing new
             await pilot.pause(0.3)
-        assert shown == ["1 task due today"]
+        weekly = ["Time for your weekly review"] if date.today().weekday() == 6 else []  # Sundays also nudge
+        assert shown == ["1 task due today"] + weekly
 
     asyncio.run(run())
 

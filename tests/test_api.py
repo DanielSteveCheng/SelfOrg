@@ -387,7 +387,7 @@ def test_settings_change_config_lines_only(vault, tmp_path, monkeypatch):
             assert c.put("/config", json={"values": bad}).status_code == 400, bad
         from selforg.core import skills
         monkeypatch.setattr(skills, "CLAUDE_SKILLS_DIR", tmp_path / "skills")
-        assert set(c.post("/skills/install").json()["installed"]) == {"flashcards", "cheatsheet"}
+        assert set(c.post("/skills/install").json()["installed"]) == {"flashcards", "cheatsheet", "research-explorer", "schedule-finder"}
 
 
 def test_ask_scope_folders_and_claude_changing_it(client, vault, monkeypatch):
@@ -617,10 +617,14 @@ def test_import_ics_file_route(client, vault, tmp_path):
     ics = tmp_path / "My Schedule.ics"
     day = TODAY.strftime("%Y%m%d")
     ics.write_text("\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:a", "SUMMARY:CS 201 - LEC",
-                              f"DTSTART:{day}T140000", f"DTEND:{day}T151500", "END:VEVENT", "END:VCALENDAR", ""]),
+                              f"DTSTART:{day}T140000", f"DTEND:{day}T151500", "END:VEVENT",
+                              "BEGIN:VEVENT", "UID:b", "SUMMARY:MUSIC 0515", "DESCRIPTION:VIOLIN", "LOCATION:TO BE ARRANGED",
+                              f"DTSTART:{day}", f"DTEND:{day}", "END:VEVENT", "END:VCALENDAR", ""]),
                    encoding="utf-8")
     r = client.post("/calendar/feeds/import", json={"path": str(ics), "color": "cyan"}).json()
     assert (r["name"], r["imported"], r["url"]) == ("My Schedule", 1, "") and r["file"].startswith("_calendar/files/")
+    assert [(u["title"], u["description"]) for u in r["untimed"]] == [("MUSIC 0515", "Violin")]  # no time: ask about it
+    assert client.get("/calendar/feeds").json()[0]["untimed"][0]["title"] == "MUSIC 0515"
     evs = client.get("/calendar/events", params={"start": TODAY.isoformat(), "end": TODAY.isoformat()}).json()
     lec = next(e for e in evs if e["title"] == "CS 201 - LEC")
     assert lec["kind"] == "feed" and not lec["editable"] and lec["start"] == "14:00"  # read-only, like subscriptions
@@ -653,3 +657,37 @@ def test_weather_animation(client, vault):
     img = client.get("/weather/animation/file", params={"name": "snow.gif"})
     assert img.status_code == 200 and img.headers["content-type"] == "image/gif"
     assert client.get("/weather/animation/file", params={"name": "../_grades.json"}).status_code == 404
+
+
+# ---- feed ---------------------------------------------------------------------------------
+
+def test_feed_keywords_refresh_explore(client, monkeypatch):
+    from selforg.api import testing
+    from selforg.core import claude, feed
+    monkeypatch.setattr(feed, "http_get", testing.fake_feed_get)
+    monkeypatch.setattr(claude, "ask", testing.fake_claude)
+    monkeypatch.setattr(feed.time, "sleep", lambda s: None)
+
+    assert client.get("/feed").json()["items"] == []
+    assert client.post("/feed/refresh").status_code == 400  # no keywords yet
+    r = client.put("/feed/config", json={"keywords": ["quantum error correction"]}).json()
+    assert r["config"]["keywords"] == ["quantum error correction"] and r["config"]["has_key"] is False
+    assert finish(client, r["job"])["result"]["new"] == 2  # a new keyword is searched right away
+    got = client.get("/feed").json()
+    assert [i["kind"] for i in got["items"]] == ["news", "paper"] and got["items"][0]["tags"] == ["quantum error correction"]
+
+    paper = got["items"][1]
+    assert client.post("/feed/read", json={"id": paper["id"]}).json() == {"ok": True}
+    job = client.post("/feed/explore", json={"id": paper["id"]}).json()
+    res = finish(client, job)["result"]
+    assert res["count"] == 1 and res["explore"]["topic"] == "QEC decoders"
+    got = client.get("/feed").json()
+    assert got["explores"][0]["source_title"] == paper["title"]
+    assert any(i["explore"] == res["explore"]["id"] for i in got["items"])
+    assert next(i for i in got["items"] if i["id"] == paper["id"])["read"] is True
+    client.delete(f"/feed/explore/{res['explore']['id']}")
+    assert not any(i["explore"] for i in client.get("/feed").json()["items"])
+
+    assert client.put("/feed/key", json={"openalex_key": "secret-key"}).json() == {"has_key": True}
+    assert "secret-key" not in client.get("/feed").text  # never sent back
+    assert "secret-key" not in (client.ctx.root / "_feed" / "feed.json").read_text(encoding="utf-8")

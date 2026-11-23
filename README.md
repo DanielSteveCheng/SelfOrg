@@ -66,7 +66,7 @@ Plain-letter keys work when you're not typing in a box; press `Esc` to leave a b
 
 | Key | |
 |---|---|
-| `1`–`6` | Tabs: **Today**, **Notes**, **Study**, **Learn**, **Map**, **Grades** |
+| `1`–`7` | Tabs: **Today**, **Notes**, **Study**, **Learn**, **Map**, **Grades**, **Feed** |
 | `Ctrl+,` or **⚙** | Settings |
 | **A− / A+**, **☾ / ☀** | Text size, dark / light (top right) |
 
@@ -103,7 +103,9 @@ Type a task in the box at the top and press Enter. Add these anywhere in it:
   the right of the task (or `→` / `←`) opens or folds a list by hand.
 - **Carry-over:** the first time you open a new day, unfinished tasks (with their checklists) from your
   last day are copied in. The old day's file stays as history.
-- **Due dates** also show on the calendar as red **⚑ Due:** items until you tick the task.
+- **Due dates** show how long you have, counted from today: **due Nov 24 · 2 days left** (orange when
+  2 days or fewer), **due today**, or **· 3 days late** in red. They also show on the calendar as red
+  **⚑ Due:** items until you tick the task.
 - **Weekly review** (the calendar-check icon): Claude looks at your week (tasks, events, flashcards,
   notes edited, grades, Learn progress) and writes a review and a day-by-day plan to
   `Reviews/<year>-W<nn> review.md`. You get a reminder on Sunday evenings.
@@ -132,6 +134,11 @@ handled. Keep the links private: anyone with one can read that calendar.
 **Class schedule files (.ics).** Many student systems (PeopleSoft and others) export your schedule
 as an `.ics` file. In **Calendars…** click **Import .ics file…** (or press `i`, or drop the file on the
 window). A copy is kept in the vault, so it syncs. Next term, use **Replace…** on it.
+- Classes you're enrolled in that have **no set time** (lessons "to be arranged") aren't put on the
+  calendar. Right after the import, SelfOrg lists them and offers **Add times…** for each (a weekly event
+  through the end of term); skip any you've already scheduled. Later: **N without times…** on that calendar.
+- Schedule exports often start every class on the first day of term; SelfOrg only puts a class on the
+  days its schedule says, so there's no stray first-day meeting.
 
 #### Canvas
 
@@ -215,6 +222,17 @@ seconds, while you keep typing elsewhere in the note.
 - **Stop** saves the audio next to the note (`audio/`, about 0.25 MB a minute).
 - Click a timestamp like **[12:34]** to play from there.
 - **✨ Notes with Claude** turns the transcript into organized notes that cite the timestamps.
+  At the same time, Claude:
+  - **looks for anything to schedule**: assignments, due dates, quizzes, exams, readings, office hours, class
+    changes. Each appears as **Found “Problem Set 4”.** with its date and time filled in when one was said (blank
+    if not). Pick **Task** (today's list, due on that date) or **Event** (the calendar), fix anything, and press
+    **Add**, or **Dismiss** it. Nothing is added until you do. If something similar is already on your tasks,
+    calendar or Canvas (even worded differently, like “Finish PS four”, within a week of that date), it asks:
+    **It's already there** or **Add anyway**. The prompts stay after you insert the notes;
+    click a prompt's timestamp to hear where it was said.
+  - **adds the new material to the note's study guide** (`study/<note> - study guide.md`), quoting the
+    speaker's definitions as close to word for word as it can, with timestamps. The previous version of the
+    guide goes to the Trash. **↻ Try again** rewrites only the notes.
 - Speech-to-text runs **on your computer** (Whisper): free and private. It uses an NVIDIA GPU if you
   have one. The first recording downloads the model (about 1.6 GB). Needs `pip install -e ".[desktop,transcribe]"`.
   If Windows blocks the microphone: Settings → Privacy & security → Microphone → *Let desktop apps access your microphone*.
@@ -290,6 +308,25 @@ Track each class the way its syllabus grades it.
 
 Letters use the US scale (A 93, A− 90, B+ 87…); change `SCALE` in `selforg/core/grades.py` for another.
 
+### Feed
+
+Research papers and news about your keywords. The article is on the left; the list is on the right.
+- **+ Keyword** (`a`) adds a topic; it's searched right away, then once a day (↻ or `r` searches now).
+  Click a tag to see just that topic; ✕ removes it.
+- **Every article is real.** They come from search services, never from Claude: **arXiv** and
+  **Semantic Scholar** (free, no setup), **OpenAlex** (add a free key in Settings → Feed for many more
+  papers), and **Google News** headlines from a list of reputable sites you can edit. Claude only decides
+  which keyword each one fits and drops off-topic results.
+- **Overview / Full text** (`f`): the details and abstract, or the article or PDF itself, inside the app.
+- **Summarize** (`s`): Claude reads the whole thing (an open-access paper's PDF, or the page as the
+  viewer shows it) and writes a short summary: key points, method, limits.
+- **Explore related** (`x`): Claude reads the article and plans searches for related work (plus Semantic
+  Scholar's own "papers like this"); the results get their own dashed tag. This is the
+  `research-explorer` skill, which Claude Code can use too.
+- **Save** (`b`) keeps an article under **Saved**, in your vault, so it syncs to your other computers.
+- **· N source problems** means some searches in the last check didn't go through (usually Semantic
+  Scholar being busy; it's retried once). Hover it to see which. The other sources' results still show.
+
 ---
 
 ## Settings
@@ -303,6 +340,7 @@ Letters use the US scale (A 93, A− 90, B+ 87…); change `SCALE` in `selforg/c
 | Notes | live preview, Ask's default search, the speech-to-text model |
 | Study & Learn | Claude model; install the skills into Claude Code |
 | Grades | Canvas |
+| Feed | daily search on/off, OpenAlex key (kept on this computer), news on/off and the reputable news sites |
 
 Per-computer settings are saved in `~/.selforg/config.toml`, a text file you can also edit by hand.
 Settings only rewrites the lines you change, so your comments stay. The one thing Settings doesn't
@@ -324,6 +362,7 @@ SelfOrg Vault/
   _calendar/feeds.json      your calendar subscriptions (+ _imported/, files/)
   _canvas/                  the last Canvas download and linked grades (never the token)
   _grades.json              classes, categories, scores and terms
+  _feed/                    Feed keywords and news sites (feed.json) and saved articles (saved.json)
   _watchlist.md             stock tickers
   _animations/              your own weather animations
   .trash/                   deleted items (restore them from Notes → Trash)
@@ -378,10 +417,12 @@ All of Claude's instructions are text files you can edit. Changes apply the next
 
 | File | Controls |
 |---|---|
-| `selforg/prompts/study_guide.md`, `organize_note.md`, `ask_notes.md`, `transcript_notes.md` | study guides, Organize, Ask, notes from recordings |
+| `selforg/prompts/study_guide.md`, `organize_note.md`, `ask_notes.md`, `transcript_notes.md`, `transcript_guide.md`, `feed_label.md`, `feed_summary.md` | study guides, Organize, Ask, notes and study guides from recordings, Feed tags and summaries |
 | `selforg/prompts/learning_path.md`, `tutor.md`, `weekly_review.md` | Learn paths, the tutor, the weekly review |
 | `skills/flashcards/` | how cards are written (`card-rules.md`) and the deck page (`template.html`) |
 | `skills/cheatsheet/` | wording rules, formats, an example of the density to aim for, and the page template |
+| `skills/research-explorer/` | how Claude plans searches for related research (`rules.md`) |
+| `skills/schedule-finder/` | what counts as something to schedule (`rules.md`) and the shape of each item (`found.schema.json`) |
 
 After editing `skills/`, reinstall the skills (Settings → Study & Learn) so Claude Code uses them too.
 

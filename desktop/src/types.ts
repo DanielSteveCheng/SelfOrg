@@ -61,6 +61,17 @@ export interface Feed {
   synced: string | null;
   events: number;
   file: string; // "" = a subscription; else an imported .ics kept in the vault
+  untimed: Untimed[]; // enrolled classes with no set time in the file (not on the calendar)
+}
+
+/** A class in an imported schedule with no meeting time (e.g. lessons "to be arranged"). */
+export interface Untimed {
+  title: string;
+  description: string;
+  location: string;
+  first: string;
+  until: string;
+  days: string[];
 }
 
 export interface CanvasItem {

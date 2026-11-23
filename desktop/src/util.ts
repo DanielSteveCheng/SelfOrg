@@ -14,6 +14,11 @@ function parseIso(s: string): Date {
 
 export const todayIso = () => isoOf(new Date());
 
+/** Whole days from `a` to `b` (negative if `b` is earlier). Rounded, so daylight-saving days count as one. */
+export function daysBetween(a: string, b: string): number {
+  return Math.round((parseIso(b).getTime() - parseIso(a).getTime()) / 86_400_000);
+}
+
 export function addDays(s: string, n: number): string {
   const d = parseIso(s);
   d.setDate(d.getDate() + n);

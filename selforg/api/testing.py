@@ -3,17 +3,19 @@ Never used in normal runs."""
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from PIL import Image
 
-from selforg.core import canvas, claude, radar, stocks, transcribe, weather
+from selforg.core import canvas, claude, feed, radar, stocks, transcribe, weather
 
 
 def install() -> None:
     install_claude()
     install_transcriber()
     canvas.fetch_json = fake_canvas
+    feed.http_get = fake_feed_get
     weather.get_weather = lambda location, unit="fahrenheit": weather.Weather(
         place="Testville", temp=61, feels_like=60, code=2, high=66, low=48, rain_chance=10, unit="F",
         lat=35.78, lon=-78.64)
@@ -32,10 +34,118 @@ def fake_claude(prompt: str, *, stdin: str, system_prompt: str, model: str = "so
                                                        "search_folders": []})
         return claude.ClaudeResult("", structured={"answer": "From your notes: a **tidy** point [1].",
                                                    "change_search": False})
+    if json_schema is not None and "labels" in json_schema.get("properties", {}):  # feed labels
+        return claude.ClaudeResult("", structured=fake_feed_labels(stdin))
+    if json_schema is not None and "queries" in json_schema.get("properties", {}):  # research explorer
+        return claude.ClaudeResult("", structured={"topic": "QEC decoders", "queries": ["surface code decoder"],
+                                                   "news": False})
+    if json_schema is not None and "items" in json_schema.get("properties", {}):  # schedule finder
+        return claude.ClaudeResult("", structured={"items": [
+            {"title": "Problem Set 4", "kind": "assignment", "date": "2026-12-04", "start": "23:59", "end": "",
+             "location": "", "detail": "Chapters 3 and 4", "quote": "problem set four is due Friday at midnight",
+             "time": "[00:00]"},
+            {"title": "Office hours", "kind": "office_hours", "date": "", "start": "", "end": "", "location": "Room 210",
+             "detail": "", "quote": "come to office hours if you're stuck", "time": "[00:00]"}]})
+    if prompt == "Summarize the article on stdin.":  # feed summary: says how much text it got
+        words = len(stdin.split())
+        return claude.ClaudeResult(f"A summary from {words} words.\n\n**Key points**\n- First point\n")
+    if "study guide up to date" in system_prompt:  # a study guide from a transcript
+        return claude.ClaudeResult("# Lecture — Study Guide\n\n## Topic\n- **Term**: as said [00:00]\n")
     if json_schema is not None:
         return claude.ClaudeResult("", structured={"title": "Test deck", "cards": [
             {"front": "What is a test?", "back": "A check."}, {"front": "Fake?", "back": "Yes."}]})
     return claude.ClaudeResult("# Organized\n\n- A **tidy** point [1]\n")
+
+
+FAKE_ARXIV = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <entry>
+    <id>http://arxiv.org/abs/2611.01234v2</id>
+    <published>2026-11-02T18:00:00Z</published>
+    <title>Surface Codes Below
+      Threshold on a Superconducting Processor</title>
+    <summary>We demonstrate logical error rates that fall as the code distance grows.</summary>
+    <author><name>Ada Lovelace</name></author><author><name>Alan Turing</name></author>
+    <link href="http://arxiv.org/abs/2611.01234v2" rel="alternate" type="text/html"/>
+    <link title="pdf" href="http://arxiv.org/pdf/2611.01234v2" rel="related" type="application/pdf"/>
+    <arxiv:doi>10.1234/QEC.2026.1</arxiv:doi>
+  </entry>
+</feed>"""
+
+FAKE_S2 = {"data": [
+    {"title": "Surface codes below threshold on a superconducting processor", "abstract": "",
+     "authors": [{"name": "Ada Lovelace"}], "venue": "Nature", "publicationDate": "2026-11-05",
+     "url": "https://www.semanticscholar.org/paper/abc", "openAccessPdf": None,
+     "externalIds": {"DOI": "10.1234/qec.2026.1", "ArXiv": "2611.01234"}, "citationCount": 12},
+    {"title": "Transformer oil aging in power grids", "abstract": "Insulating oil degrades over time.",
+     "authors": [{"name": "Grace Hopper"}], "venue": "IEEE Trans. Power", "publicationDate": "2026-08-01",
+     "url": "https://www.semanticscholar.org/paper/oil", "openAccessPdf": None,
+     "externalIds": {"DOI": "10.5555/oil"}, "citationCount": 1},
+]}
+
+FAKE_NEWS = b"""<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>
+  <item><title>Quantum computer corrects its own errors - Nature</title>
+    <link>https://news.google.com/rss/articles/abc123</link>
+    <pubDate>Fri, 20 Nov 2026 10:00:00 GMT</pubDate>
+    <source url="https://www.nature.com">Nature</source></item>
+  <item><title>You won't believe this quantum trick - ClickBait Daily</title>
+    <link>https://news.google.com/rss/articles/zzz</link>
+    <pubDate>Fri, 20 Nov 2026 11:00:00 GMT</pubDate>
+    <source url="https://clickbait.example">ClickBait Daily</source></item>
+</channel></rss>"""
+
+FAKE_RELATED = {"recommendedPapers": [
+    {"title": "Decoding surface codes in real time", "abstract": "A fast decoder for surface codes.",
+     "authors": [{"name": "Claude Shannon"}], "venue": "PRX Quantum", "publicationDate": "2026-06-01",
+     "url": "https://www.semanticscholar.org/paper/dec", "openAccessPdf": {"url": "https://example.org/dec.pdf"},
+     "externalIds": {"DOI": "10.7777/decode"}, "citationCount": 4}]}
+
+
+def fake_feed_get(url: str, timeout: int = 20) -> bytes:
+    """Canned answers from each feed source (no network)."""
+    import json as _json
+    if "export.arxiv.org" in url:
+        return FAKE_ARXIV
+    if url.endswith(".pdf") or "arxiv.org/pdf/" in url:  # an open-access PDF with one page of text
+        return _fake_pdf("Decoders turn syndrome measurements into corrections. " * 40)
+    if "/recommendations/" in url:
+        return _json.dumps(FAKE_RELATED).encode()
+    if "semanticscholar.org" in url:
+        return _json.dumps(FAKE_S2).encode()
+    if "news.google.com" in url:
+        return FAKE_NEWS
+    if "openalex.org" in url:
+        return b'{"results": []}'
+    raise feed.FeedError("unexpected URL")
+
+
+def _fake_pdf(text: str) -> bytes:
+    """A tiny real PDF with `text` on one page (no extra libraries)."""
+    lines = [text[i:i + 90] for i in range(0, len(text), 90)][:40]
+    stream = "BT /F1 9 Tf 40 800 Td 11 TL " + " ".join(f"({ln}) '" for ln in lines) + " ET"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Contents 4 0 R "
+            "/Resources << /Font << /F1 5 0 R >> >> >>",
+            f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = "%PDF-1.4\n", []
+    for n, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{body}\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    return out.encode("latin-1")
+
+
+def fake_feed_labels(stdin: str) -> dict:
+    """Relevant unless it's about oil; tagged with the first tag."""
+    tags = stdin.split("\n", 1)[0].removeprefix("Tags: ").split("; ")
+    labels = []
+    for m in re.finditer(r"^\[(\d+)\] (?:PAPER|NEWS): (.*)$", stdin, re.M):
+        off = "oil" in m.group(2).lower()
+        labels.append({"n": int(m.group(1)), "relevant": not off, "tags": [] if off else tags[:1]})
+    return {"labels": labels}
 
 
 def install_claude() -> None:

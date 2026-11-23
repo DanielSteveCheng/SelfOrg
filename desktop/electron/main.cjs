@@ -111,7 +111,24 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       autoplayPolicy: "no-user-gesture-required", // recording starts after the model loads, not on the click itself
+      webviewTag: true, // the Feed shows articles and PDFs in a <webview> (locked down below)
     },
+  });
+  // A <webview> only ever shows a web page (http/https), with no preload and no Node, in its own
+  // session ("feed") that can't ask for the mic, camera, location or notifications.
+  win.webContents.on("will-attach-webview", (event, prefs, params) => {
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = true;
+    if (!/^https?:\/\//.test(params.src || "")) event.preventDefault();
+  });
+  win.webContents.on("did-attach-webview", (_event, contents) => {
+    contents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/.test(url)) shell.openExternal(url); // pop-ups go to the normal browser
+      return { action: "deny" };
+    });
   });
   allowMicrophoneOnly(win.webContents.session);
   // Tell the page when the window is maximized, so the button shows "restore".

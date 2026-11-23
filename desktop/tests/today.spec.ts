@@ -27,6 +27,7 @@ test("add, tick, edit and delete tasks with the keyboard", async () => {
   await page.keyboard.press("Enter");
   const row = page.getByRole("option", { name: /Write essay/ });
   await expect(row).toContainText("high");
+  await expect(row).toContainText("1 day left"); // counted from today, next to the due date
   await expect.poll(() => vaultFile(`_tasks/${today}.md`)).toMatch(/- \[ \] Write essay !high due:\d{4}-\d\d-\d\d/);
 
   const dots = page.locator(`.fc-daygrid-day[data-date="${today}"] [data-task-dots]`);

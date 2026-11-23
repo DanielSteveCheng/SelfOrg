@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "topic": {"type": "string", "description": "2-5 word name for this line of research"},
+    "queries": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5},
+    "news": {"type": "boolean"}
+  },
+  "required": ["topic", "queries", "news"],
+  "additionalProperties": false
+}

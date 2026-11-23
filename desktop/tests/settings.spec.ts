@@ -18,7 +18,7 @@ test("settings: grouped by tab, saved to config.toml (keeping the file's comment
   await page.keyboard.press("Control+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByRole("tab", { name: "General" })).toBeFocused();
-  await expect(settings.getByRole("tab")).toHaveText(["General", "Today", "Notes", "Study & Learn", "Grades"]);
+  await expect(settings.getByRole("tab")).toHaveText(["General", "Today", "Notes", "Study & Learn", "Grades", "Feed"]);
 
   // ↓ moves between sections, like a tab list.
   await page.keyboard.press("ArrowDown");

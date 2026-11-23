@@ -6,7 +6,7 @@ import { useToast } from "../components/toast";
 import { Empty, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { useApp } from "../context";
 import type { CanvasItem, Priority, SubItem, Task, TaskList } from "../types";
-import { fmtDay, isTyping, todayIso, useInterval, useOnFocus, handleKeys } from "../util";
+import { daysBetween, fmtDay, isTyping, todayIso, useInterval, useOnFocus, handleKeys } from "../util";
 import CanvasDialog from "./CanvasDialog";
 
 const PRIORITIES: Priority[] = ["high", "normal", "low"];
@@ -537,8 +537,21 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
   );
 }
 
+/** "due Nov 24 · 2 days left" / "due today" / "due Nov 20 · 2 days late", counted from today (not the
+ * day being shown), so a carried-over assignment can't be misread. Done tasks show just the date. */
+function dueLabel(due: string, done: boolean): string {
+  const left = daysBetween(todayIso(), due);
+  if (left === 0) return "due today";
+  const date = `due ${fmtDay(due, { month: "short", day: "numeric" })}`;
+  if (done) return date;
+  const n = Math.abs(left);
+  return `${date} · ${n} day${n === 1 ? "" : "s"} ${left > 0 ? "left" : "late"}`;
+}
+
 function TaskText({ task }: { task: Task }) {
-  const overdue = !task.done && task.due !== null && task.due < todayIso();
+  const left = task.due ? daysBetween(todayIso(), task.due) : null; // (no due, or not known yet while an edit saves)
+  const overdue = !task.done && left !== null && left < 0;
+  const soon = !task.done && left !== null && left >= 0 && left <= 2;
   return (
     <div className="min-w-0 flex-1 text-[0.9rem] leading-snug">
       <span className={task.done ? "text-muted line-through" : ""}>{task.text}</span>
@@ -546,8 +559,8 @@ function TaskText({ task }: { task: Task }) {
         {task.priority === "high" && <Badge cls="bg-danger/15 text-danger">high</Badge>}
         {task.priority === "low" && <Badge cls="bg-raised text-muted">low</Badge>}
         {task.due && (
-          <Badge cls={overdue ? "bg-danger/15 text-danger" : "bg-accent/15 text-accent"}>
-            due {task.due === todayIso() ? "today" : fmtDay(task.due, { month: "short", day: "numeric" })}
+          <Badge cls={overdue ? "bg-danger/15 text-danger" : soon ? "bg-warn/15 text-warn" : "bg-accent/15 text-accent"}>
+            {dueLabel(task.due, task.done)}
           </Badge>
         )}
         {task.source && <Badge cls="bg-warn/15 text-warn">◆ Canvas</Badge>}

@@ -9,6 +9,10 @@ export interface EventDefaults {
   day: string;
   start?: string;
   end?: string;
+  title?: string;
+  location?: string;
+  repeat?: string;
+  until?: string;
 }
 
 interface Options {
@@ -32,12 +36,12 @@ export default function EventDialog({ event, defaults, onClose, onSaved, onDelet
   const [form, setForm] = useState(() => ({
     // Editing a repeating event edits the series, which starts on its first day.
     day: event ? (event.origin ?? event.day) : (defaults?.day ?? ""),
-    title: event?.title ?? "",
+    title: event?.title ?? defaults?.title ?? "",
     start: event?.start ?? defaults?.start ?? "",
     end: event?.end ?? defaults?.end ?? "",
-    location: event?.location ?? "",
-    repeat: event?.repeat ?? "",
-    until: event?.until ?? "",
+    location: event?.location ?? defaults?.location ?? "",
+    repeat: event?.repeat ?? defaults?.repeat ?? "",
+    until: event?.until ?? defaults?.until ?? "",
     color: event?.color ?? "magenta",
   }));
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));

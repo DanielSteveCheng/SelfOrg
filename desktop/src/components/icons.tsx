@@ -26,6 +26,12 @@ export const icons = {
   // Word's bullet list: three dots, each with a line
   bullets: <Icon><path d="M6.5 4h7M6.5 8h7M6.5 12h7" /><circle cx="3" cy="4" r=".9" fill="currentColor" /><circle cx="3" cy="8" r=".9" fill="currentColor" /><circle cx="3" cy="12" r=".9" fill="currentColor" /></Icon>,
   chevron: <Icon><path d="M4 6l4 4 4-4" /></Icon>, // points down (rotate for up)
+  // a magnifier with branches: "find related"
+  explore: <Icon><circle cx="6.5" cy="6.5" r="3.8" /><path d="M9.3 9.3l4.2 4.2" /><path d="M6.5 4.8v3.4M4.8 6.5h3.4" /></Icon>,
+  // lines of text with a spark: "Claude summarizes"
+  summary: <Icon><path d="M2.5 4h7M2.5 7.5h7M2.5 11h5" /><path d="M12.5 8.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" /></Icon>,
+  bookmark: <Icon><path d="M4 2.5h8v11l-4-3-4 3z" /></Icon>,
+  bookmarked: <Icon><path d="M4 2.5h8v11l-4-3-4 3z" fill="currentColor" /></Icon>,
   close: <Icon><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></Icon>,
   review: <Icon><rect x="2.5" y="3" width="11" height="10.5" rx="1.5" /><path d="M2.5 6.5h11M5.5 1.5v3M10.5 1.5v3M5.5 10l1.5 1.5 3-3" /></Icon>,
 };

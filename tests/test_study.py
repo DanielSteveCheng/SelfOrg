@@ -143,9 +143,9 @@ def test_claude_parses_json_output(monkeypatch, tmp_path):
 
 
 def test_skills_present_and_installable(tmp_path):
-    assert skills.available() == ["cheatsheet", "flashcards"]
+    assert skills.available() == ["cheatsheet", "flashcards", "research-explorer", "schedule-finder"]
     installed = skills.install(tmp_path)
-    assert (tmp_path / "flashcards" / "template.html").exists() and len(installed) == 2
+    assert (tmp_path / "flashcards" / "template.html").exists() and len(installed) == 4
     assert json.loads(skills.read("flashcards", "deck.schema.json"))["required"] == ["title", "cards"]
 
 

@@ -37,7 +37,7 @@ def main() -> None:
 
     from selforg.api.app import create_app
     from selforg.config import CONFIG_PATH, load_config
-    from selforg.core import canvas, state
+    from selforg.core import canvas, feed, state
 
     # SELFORG_HOME replaces ~/.selforg (config.toml, state.json, canvas.json), so UI tests never
     # touch this computer's real settings.
@@ -47,6 +47,8 @@ def main() -> None:
         config_path = home_dir / "config.toml"
         state.STATE_PATH = home_dir / "state.json"
         canvas.SETTINGS_PATH = home_dir / "canvas.json"
+        feed.SETTINGS_PATH = home_dir / "feed.json"
+        feed.CACHE_PATH = home_dir / "feed_items.json"
     if args.fake_network:
         from selforg.api import testing
         testing.install()

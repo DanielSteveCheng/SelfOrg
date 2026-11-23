@@ -148,6 +148,23 @@ def test_feeds_add_sync_store_and_remove(tmp_path):
     assert cs.load_feeds(tmp_path) == [] and not any(e.feed for e in CalendarStore(tmp_path).month(2026, 11))
 
 
+def test_two_computers_no_doubles(tmp_path):
+    """Both computers sync the same feeds into the OneDrive vault. An unchanged calendar isn't
+    rewritten (no conflict copies), and conflict copies that exist anyway don't show twice."""
+    f = cs.add_feed(tmp_path, "School", "https://example.com/basic.ics")
+    cs.sync_feed(tmp_path, f, today=date(2026, 11, 13), fetch=lambda url: GOOGLE)
+    cache = tmp_path / "_calendar" / "_imported" / f"{f.id}.md"
+    before = cache.read_bytes()
+    cache_mtime = cache.stat().st_mtime_ns
+    cs.sync_feed(tmp_path, f, today=date(2026, 11, 13), fetch=lambda url: GOOGLE)
+    assert cache.read_bytes() == before and cache.stat().st_mtime_ns == cache_mtime  # untouched
+    assert cs.last_synced(tmp_path, f.id)[0] is not None  # this computer's sync time is in state.json
+
+    (cache.parent / f"{f.id}-LAPTOP.md").write_bytes(before)  # what OneDrive leaves after a conflict
+    labs = [e for e in CalendarStore(tmp_path).month(2026, 11) if e.title == "Bio lab"]
+    assert labs and len(labs) == len({e.day for e in labs})  # once per day, not twice
+
+
 def test_fetch_rejects_web_pages(monkeypatch):
     class Resp:
         def __enter__(self): return self
@@ -269,3 +286,25 @@ def test_import_rejects_non_calendars(tmp_path):
     with pytest.raises(cs.SyncError, match="Couldn't read"):
         cs.import_file(tmp_path, "x", b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:garbage\n")
     assert cs.load_feeds(tmp_path) == [] and not (tmp_path / "_calendar" / "files").exists()
+
+
+def test_class_schedule_first_day_is_not_a_phantom_class():
+    """PeopleSoft starts every class on the first day of term (a Monday) with RRULE BYDAY=TU,TH:
+    no Monday meeting. Lessons with a date but no time are left off and listed separately."""
+    ics = "\r\n".join([
+        "BEGIN:VCALENDAR", "VERSION:2.0",
+        "BEGIN:VEVENT", "UID:bus@x", "SUMMARY:BUS 1001", "DTSTART:20270111T093000", "DTEND:20270111T104500",
+        "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=TU,TH;UNTIL=20270123T235959", "EXDATE:20270118T093000", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:mon@x", "SUMMARY:Seminar", "DTSTART:20270111T140000", "DTEND:20270111T150000",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=2", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:violin@x", "SUMMARY:MUSIC 0515", "DTSTART;VALUE=DATE-TIME:20270111", "DTEND;VALUE=DATE-TIME:20270111",
+        "RRULE:FREQ=WEEKLY;COUNT=1", "END:VEVENT",
+        "END:VCALENDAR", ""]).encode()
+    feed = cs.Feed(id="s", name="School", url="")
+    evs = cs.parse_events(ics, feed, date(2027, 1, 10), date(2027, 1, 25))
+    bus = [e.day.strftime("%a %d") for e in evs if e.title == "BUS 1001"]
+    assert bus == ["Tue 12", "Thu 14", "Tue 19", "Thu 21"]  # no Monday the 11th
+    assert [e.day.day for e in evs if e.title == "Seminar"] == [11, 18]  # a Monday rule keeps its Monday start
+    assert not any(e.title == "MUSIC 0515" for e in evs)  # no set time: not on the calendar...
+    (violin,) = cs.untimed_classes(ics)  # ...but listed, so the app can ask for its time
+    assert (violin.title, violin.first, violin.days) == ("MUSIC 0515", "2027-01-11", [])
