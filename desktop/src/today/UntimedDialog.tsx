@@ -8,7 +8,7 @@ import EventDialog from "./EventDialog";
 
 const NO_PLACE = /arrang|^tba$|^tbd$|^none$/i; // "TO BE ARRANGED" isn't a place
 
-export function className(u: Untimed): string {
+function untimedLabel(u: Untimed): string {
   return u.description ? `${u.title} · ${u.description}` : u.title;
 }
 
@@ -39,7 +39,7 @@ export default function UntimedDialog({ calendar, classes, onClose, onAdded }: {
             return (
               <li key={key} className="flex items-center gap-3 px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate">{className(u)}</div>
+                  <div className="truncate">{untimedLabel(u)}</div>
                   <div className="text-[0.78rem] text-muted">
                     {fmtDay(u.first, { month: "short", day: "numeric" })}
                     {u.until ? ` – ${fmtDay(u.until, { month: "short", day: "numeric", year: "numeric" })}` : ""}
@@ -59,7 +59,7 @@ export default function UntimedDialog({ calendar, classes, onClose, onAdded }: {
       {adding && (
         <EventDialog
           defaults={{
-            day: adding.first, title: className(adding), repeat: "weekly", until: adding.until,
+            day: adding.first, title: untimedLabel(adding), repeat: "weekly", until: adding.until,
             location: NO_PLACE.test(adding.location) ? "" : adding.location,
           }}
           onClose={() => setAdding(null)}

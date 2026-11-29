@@ -8,6 +8,11 @@ export type NavTarget =
   | { kind: "learn"; name: string }
   | { kind: "tag"; tag: string };
 
+/** What a tab offers other tabs: open one of its items (App's navigate() calls it). */
+export interface TabHandle {
+  open(target: NavTarget): void;
+}
+
 export interface AppInfo {
   config: Config;
   state: Record<string, unknown>; // ~/.selforg/state.json as loaded at start-up
@@ -15,6 +20,12 @@ export interface AppInfo {
   vaultPath(rel: string): string;
   navigate(target: NavTarget): void;
 }
+
+/** Tabs and features turned off in Settings → General (config.toml `disabled`). Hidden, not deleted. */
+export type Feature = "notes" | "study" | "learn" | "map" | "grades" | "feed" | "canvas";
+export const featuresOff = (config: Config) =>
+  new Set((config.disabled ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
+export const isOn = (config: Config, feature: Feature) => !featuresOff(config).has(feature);
 
 export const AppContext = createContext<AppInfo>(null as unknown as AppInfo);
 export const useApp = () => useContext(AppContext);

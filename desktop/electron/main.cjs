@@ -3,7 +3,7 @@
 
 const { app, BrowserWindow, ipcMain, shell, dialog, Menu } = require("electron");
 const { spawn } = require("node:child_process");
-const crypto = require("node:crypto");
+const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -17,7 +17,7 @@ if (process.env.SELFORG_FAKE_MEDIA) {
   if (process.env.SELFORG_FAKE_AUDIO_FILE) app.commandLine.appendSwitch("use-file-for-fake-audio-capture", process.env.SELFORG_FAKE_AUDIO_FILE);
 }
 const REPO = path.resolve(__dirname, "..", "..");
-const TOKEN = crypto.randomBytes(24).toString("base64url");
+const TOKEN = randomBytes(24).toString("base64url");
 
 let api = null; // { proc, base }
 let win = null;
@@ -155,7 +155,8 @@ const sender = (e) => BrowserWindow.fromWebContents(e.sender);
 ipcMain.handle("window-minimize", (e) => sender(e)?.minimize());
 ipcMain.handle("window-toggle-maximize", (e) => {
   const w = sender(e);
-  if (w) w.isMaximized() ? w.unmaximize() : w.maximize();
+  if (w?.isMaximized()) w.unmaximize();
+  else w?.maximize();
   return w?.isMaximized() ?? false;
 });
 ipcMain.handle("window-close", (e) => sender(e)?.close());
@@ -164,7 +165,20 @@ ipcMain.handle("api-info", () => ({ base: api.base, token: TOKEN, dev: DEV }));
 ipcMain.handle("open-external", (_e, url) => {
   if (typeof url === "string" && /^https?:\/\//.test(url)) return shell.openExternal(url);
 });
-ipcMain.handle("open-path", (_e, p) => (typeof p === "string" ? shell.openPath(p) : "bad path"));
+// Open a file or folder with its normal app. On Windows that would also *run* programs and shortcuts
+// (.exe, .bat, .lnk, .url, .js …), so only documents, media and folders open; anything else is shown
+// in its folder instead. (The page can only ask for this; it never decides what runs.)
+const OPENABLE = new Set([
+  ".md", ".txt", ".pdf", ".doc", ".docx", ".rtf", ".odt", ".ppt", ".pptx", ".odp", ".xls", ".xlsx", ".csv", ".ods",
+  ".html", ".htm", ".json", ".toml", ".ics", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp",
+  ".webm", ".ogg", ".m4a", ".mp3", ".wav", ".mp4", ".mov",
+]);
+ipcMain.handle("open-path", (_e, p) => {
+  if (typeof p !== "string" || !path.isAbsolute(p) || !fs.existsSync(p)) return "bad path";
+  if (fs.statSync(p).isDirectory() || OPENABLE.has(path.extname(p).toLowerCase())) return shell.openPath(p);
+  shell.showItemInFolder(p);
+  return "";
+});
 ipcMain.handle("show-in-folder", (_e, p) => { if (typeof p === "string") shell.showItemInFolder(p); });
 // Print or save a study page as PDF without a browser: load it in a hidden window first.
 // Only pages from our own API are allowed.

@@ -5,7 +5,8 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useLatest } from "../util";
 import { indent, outdent, toggleBullets, toggleWrap } from "./commands";
 import { livePreview, type PreviewHandlers, setRecording } from "./livePreview";
 import { protectBlock } from "./transcriptBlock";
@@ -48,70 +49,38 @@ const NoteEditor = forwardRef<EditorHandle, Props>(function NoteEditor(props, re
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const live = useRef(new Compartment());
-  const latest = useRef(props);
-  latest.current = props;
+  const latest = useLatest(props);
   // Stable handlers that always call the latest props.
-  const handlers = useRef<PreviewHandlers>({
+  const [handlers] = useState<PreviewHandlers>(() => ({
     openWiki: (target) => latest.current.openWiki(target),
     openUrl: (url) => latest.current.openUrl(url),
     playAt: (audio, seconds) => latest.current.playAt(audio, seconds),
     cleanup: (blockId) => latest.current.cleanup(blockId),
-  }).current;
+  }));
   const guard = useRef(new Compartment());
   const loadedKey = useRef(props.docKey);
 
-  // Create the editor once; later documents are loaded into it.
+  // Create the editor once (latest, handlers and the compartments never change); later documents
+  // are loaded into it.
   useEffect(() => {
-    const v = new EditorView({ parent: host.current!, state: makeState(props.text, live.current, props.live) });
+    const v = new EditorView({
+      parent: host.current!,
+      state: makeState(latest.current.text, latest.current.live, live.current, guard.current, handlers, latest),
+    });
     view.current = v;
     return () => v.destroy();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [latest, handlers]);
 
+  // A different note (docKey): load its text, with a fresh undo history.
   useEffect(() => {
     if (!view.current || loadedKey.current === props.docKey) return;
     loadedKey.current = props.docKey;
-    view.current.setState(makeState(props.text, live.current, latest.current.live));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.docKey]);
+    view.current.setState(makeState(latest.current.text, latest.current.live, live.current, guard.current, handlers, latest));
+  }, [props.docKey, latest, handlers]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: live.current.reconfigure(props.live ? livePreview(handlers) : []) });
   }, [props.live, handlers]);
-
-  function makeState(text: string, liveComp: Compartment, on: boolean) {
-    return EditorState.create({
-      doc: text,
-      extensions: [
-        history(),
-        drawSelection(),
-        EditorView.lineWrapping,
-        markdown({ base: markdownLanguage }), // GFM: tables, task lists, strikethrough; Enter continues lists
-        syntaxHighlighting(rawStyle),
-        liveComp.of(on ? livePreview(handlers) : []),
-        guard.current.of([]),
-        placeholder("Start writing…"),
-        keymap.of([
-          { key: "Mod-b", run: toggleWrap("**") },
-          { key: "Mod-i", run: toggleWrap("*") },
-          { key: "Mod-t", run: toggleWrap("*") }, // the TUI's italic key
-          { key: "Mod-l", run: toggleBullets },
-          { key: "Tab", run: indent },
-          { key: "Shift-Tab", run: outdent },
-          { key: "Mod-s", run: () => (latest.current.onSave(), true) },
-          { key: "Mod-r", run: () => (latest.current.onTogglePreview(), true) },
-          { key: "Escape", run: () => (latest.current.onEscape(), true) },
-          { key: "Mod-y", run: redo },
-          ...historyKeymap,
-          ...defaultKeymap,
-        ]),
-        EditorView.updateListener.of((u) => {
-          if (u.docChanged) latest.current.onChange(u.state.doc.toString());
-        }),
-        EditorView.contentAttributes.of({ "aria-label": "Note text", spellcheck: "true" }),
-      ],
-    });
-  }
 
   useImperativeHandle(ref, () => ({
     view: () => view.current,
@@ -142,4 +111,40 @@ const NoteEditor = forwardRef<EditorHandle, Props>(function NoteEditor(props, re
 });
 
 export default NoteEditor;
+
+/** A fresh editor state for `text`: Markdown, live preview (if on), keys and the change listener. */
+function makeState(text: string, on: boolean, liveComp: Compartment, guardComp: Compartment,
+handlers: PreviewHandlers, latest: { current: Props }) {
+  return EditorState.create({
+    doc: text,
+    extensions: [
+      history(),
+      drawSelection(),
+      EditorView.lineWrapping,
+      markdown({ base: markdownLanguage }), // GFM: tables, task lists, strikethrough; Enter continues lists
+      syntaxHighlighting(rawStyle),
+      liveComp.of(on ? livePreview(handlers) : []),
+      guardComp.of([]),
+      placeholder("Start writing…"),
+      keymap.of([
+        { key: "Mod-b", run: toggleWrap("**") },
+        { key: "Mod-i", run: toggleWrap("*") },
+        { key: "Mod-t", run: toggleWrap("*") }, // the TUI's italic key
+        { key: "Mod-l", run: toggleBullets },
+        { key: "Tab", run: indent },
+        { key: "Shift-Tab", run: outdent },
+        { key: "Mod-s", run: () => (latest.current.onSave(), true) },
+        { key: "Mod-r", run: () => (latest.current.onTogglePreview(), true) },
+        { key: "Escape", run: () => (latest.current.onEscape(), true) },
+        { key: "Mod-y", run: redo },
+        ...historyKeymap,
+        ...defaultKeymap,
+      ]),
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) latest.current.onChange(u.state.doc.toString());
+      }),
+      EditorView.contentAttributes.of({ "aria-label": "Note text", spellcheck: "true" }),
+    ],
+  });
+}
 

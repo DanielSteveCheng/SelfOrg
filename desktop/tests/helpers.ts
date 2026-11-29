@@ -34,18 +34,40 @@ export async function launch(files: Record<string, string> = {}, home: Record<st
   for (const [rel, text] of Object.entries(home)) fs.writeFileSync(path.join(tmp, "home", rel), text);
   // Editors' terminals (VS Code tools) may set this, which turns Electron into plain Node.
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
-  const app = await electron.launch({
-    args: [path.join(__dirname, "..")],
-    env: {
-      ...(env as Record<string, string>),
-      SELFORG_VAULT: vault,
-      SELFORG_HOME: path.join(tmp, "home"),
-      SELFORG_API_ARGS: "--fake-network --no-background",
-      SELFORG_FAKE_MEDIA: "1", // a fake microphone (test tone)
-    },
-  });
-  const page = await app.firstWindow();
-  await expect(page.getByRole("listbox", { name: "Tasks" })).toBeVisible({ timeout: 30_000 });
+  const start = async () => {
+    const app = await electron.launch({
+      args: [path.join(__dirname, "..")],
+      env: {
+        ...(env as Record<string, string>),
+        SELFORG_VAULT: vault,
+        SELFORG_HOME: path.join(tmp, "home"),
+        SELFORG_API_ARGS: "--fake-network --no-background",
+        SELFORG_FAKE_MEDIA: "1", // a fake microphone (test tone)
+      },
+    });
+    const log: string[] = [];
+    app.process().stderr?.on("data", (d) => log.push(String(d).trim()));
+    const page = await app.firstWindow();
+    page.on("pageerror", (e) => log.push(`page error: ${e.message}`));
+    page.on("console", (m) => m.type() === "error" && log.push(`console: ${m.text()}`));
+    return { app, page, log };
+  };
+  // The app must show today's tasks; if a start stalls, say why and try once more.
+  let started = await start();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await expect(started.page.getByRole("listbox", { name: "Tasks" })).toBeVisible({ timeout: 20_000 });
+      break;
+    } catch (err) {
+      const shown = await started.page.locator("body").innerText().catch(() => "(no page)");
+      console.warn(`App start ${attempt} stalled. On screen: ${shown.slice(0, 200).replace(/\n/g, " | ")}\n` +
+        started.log.slice(-15).join("\n"));
+      await started.app.close().catch(() => {});
+      if (attempt >= 2) throw err;
+      started = await start();
+    }
+  }
+  const { app, page } = started;
   return {
     app,
     page,

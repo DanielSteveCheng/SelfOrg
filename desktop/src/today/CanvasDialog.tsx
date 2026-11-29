@@ -1,42 +1,40 @@
 // Canvas: address + token (kept on this computer in ~/.selforg/canvas.json, never in the vault;
 // the API never sends the token back), sync, and the synced items.
 // Keys like the TUI: ctrl+s Save & sync, ctrl+r Sync now, ctrl+o / Enter / double-click open.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, desktop, errorText, runJob } from "../api";
 import { useToast } from "../components/toast";
+import { useListSelection, useLoad } from "../util";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls } from "../components/ui";
 import type { CanvasItem } from "../types";
+import type { CanvasSettings as Settings } from "../types";
 
-interface Settings {
-  url: string;
-  has_token: boolean;
-  ready: boolean;
-}
 
 export default function CanvasDialog({ onClose, onSynced }: { onClose: () => void; onSynced: () => void }) {
   const toast = useToast();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
-  const [items, setItems] = useState<CanvasItem[]>([]);
-  const [synced, setSynced] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [sel, setSel] = useState(0);
-  const [disconnecting, setDisconnecting] = useState(false);
-  const listRef = useRef<HTMLUListElement>(null);
 
-  const loadItems = async () => {
+
+  const [busy, setBusy] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  // Assignments with a due date, soonest first (the last Canvas download).
+  const fetchItems = useCallback(async () => {
     const snap = await api.get<{ synced: string | null; items: CanvasItem[] }>("/canvas/items");
-    setItems(snap.items.filter((i) => i.due).sort((a, b) => a.due.localeCompare(b.due)));
-    setSynced(snap.synced);
-  };
+    return { synced: snap.synced, items: snap.items.filter((i) => i.due).sort((a, b) => a.due.localeCompare(b.due)) };
+  }, []);
+  const { data: snapshot, reload: loadItems } = useLoad(fetchItems);
+  const items = snapshot?.items ?? [];
+  const { sel, setSel, next, prev, listRef } = useListSelection<HTMLUListElement>(items.length);
+  const synced = snapshot?.synced ?? null;
 
   useEffect(() => {
     void api.get<Settings>("/canvas/settings").then((s) => {
       setSettings(s);
       setUrl(s.url.replace(/^https:\/\//, ""));
     });
-    void loadItems();
   }, []);
 
   const saveSettings = async (newToken: string | null = token.trim() ? token : null) => {
@@ -84,16 +82,13 @@ export default function CanvasDialog({ onClose, onSynced }: { onClose: () => voi
     if (ctrl && k === "s") void saveAndSync();
     else if (ctrl && k === "r") void sync();
     else if (ctrl && k === "o") open();
-    else if (e.target === listRef.current && e.key === "ArrowDown") setSel((s) => Math.min(s + 1, items.length - 1));
-    else if (e.target === listRef.current && e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
+    else if (e.target === listRef.current && e.key === "ArrowDown") next();
+    else if (e.target === listRef.current && e.key === "ArrowUp") prev();
     else if (e.target === listRef.current && e.key === "Enter") open();
     else return;
     e.preventDefault();
   };
 
-  useEffect(() => {
-    listRef.current?.querySelector(`[data-index="${sel}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [sel]);
 
   return (
     <Dialog

@@ -89,7 +89,7 @@ test("a checklist under a task (packing list), and drag to reorder", async () =>
   // Drag "Pack for the trip" above "Laundry".
   const laundry = page.getByRole("option", { name: /Laundry/ });
   await page.getByRole("option", { name: /Pack for the trip/ }).dragTo(laundry, { targetPosition: { x: 20, y: 4 } }); // its top half
-  await expect.poll(file).toMatch(/- \[ \] Pack for the trip\n(  - .*\n)+- \[ \] Laundry/);
+  await expect.poll(file).toMatch(/- \[ \] Pack for the trip\n( {2}- .*\n)+- \[ \] Laundry/);
 
   // A finished list folds away when another task is selected, and opens again when you select its task.
   await checklist.getByRole("checkbox", { name: "USB-C charger" }).click();

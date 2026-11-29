@@ -5,9 +5,9 @@ import { Annotation, EditorState, type Extension, type Text, Transaction } from 
 import type { EditorView } from "@codemirror/view";
 
 /** Marks our own edits (live lines), which the protection lets through. */
-export const liveEdit = Annotation.define<boolean>();
+const liveEdit = Annotation.define<boolean>();
 
-export interface BlockRange {
+interface BlockRange {
   from: number; // start of the ```transcript line
   closeFrom: number; // start of the closing ``` line (new lines go here)
   to: number; // end of the closing ``` line

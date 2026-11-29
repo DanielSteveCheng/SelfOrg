@@ -6,7 +6,9 @@ import { api, errorText, waitJob } from "../api";
 import { Button, Dialog, Field, inputCls } from "../components/ui";
 import type { Job } from "../types";
 
-export type StudyKind = "guide" | "cards" | "sheet";
+import type { StudyKind } from "../types";
+
+export type { StudyKind };
 
 export const KIND_LABEL: Record<StudyKind, string> = { guide: "study guide", cards: "flashcards", sheet: "cheat sheet" };
 

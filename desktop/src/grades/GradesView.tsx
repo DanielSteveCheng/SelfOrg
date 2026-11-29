@@ -1,22 +1,16 @@
 // The Grades tab (core/grades.py): weighted categories, drop-lowest, current grade, and what
 // you need on the rest for your target. Every row is focusable: Enter / e edits, d deletes.
 // Classes are grouped by term (semester) in folding groups; archived terms fold away at the bottom.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { api, errorText, runJob } from "../api";
 import CanvasGradesDialog from "./CanvasGradesDialog";
 import { useToast } from "../components/toast";
-import { Button, ChoiceDialog, Empty, type FormField, FormDialog, Panel, Toolbar, rowCls } from "../components/ui";
+import { Button, ChoiceDialog, Empty, type FormField, FormDialog, Panel, type ToolItem, Toolbar, rowCls } from "../components/ui";
+import { isOn, useApp } from "../context";
 import { readSyllabus, SyllabusReviewDialog } from "../syllabus/SyllabusDialog";
-import { isTyping, keyOf, handleKeys } from "../util";
+import { isTyping, keyOf, handleKeys, useLatest, useLoad } from "../util";
+import type { GradeCategory as Category, CanvasLink, Course, GradesData as Data } from "../types";
 
-interface Score { name: string; earned: number; possible: number; date: string }
-interface Category { name: string; weight: number; drop_lowest: number; scores: Score[]; average: number | null }
-interface CanvasLink { id: number; title: string; current_score: number | null; current_grade: string; synced: string; categories: string[] }
-interface Course {
-  name: string; target: string; term: string; archived: boolean; categories: Category[];
-  current: number | null; letter: string; explain: string[]; canvas?: CanvasLink | null;
-}
-interface Data { courses: Course[]; scale: { letter: string; min: number }[]; term_now: string; term_next: string }
 /** One term's classes (indexes into courses). Archived and current classes of a term are separate groups. */
 interface Group { key: string; term: string; archived: boolean; items: number[] }
 
@@ -41,27 +35,26 @@ function groupByTerm(courses: Course[]): Group[] {
 
 export default function GradesView({ active }: { active: boolean }) {
   const toast = useToast();
-  const [data, setData] = useState<Data | null>(null);
-  const [sel, setSel] = useState(0);
+  const [chosen, setSel] = useState<number | null>(null); // null: nothing picked yet
   const [form, setForm] = useState<Form | null>(null);
   const [del, setDel] = useState<Del | null>(null);
   const [syllabus, setSyllabus] = useState<Parameters<typeof SyllabusReviewDialog>[0] | null>(null);
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const canvasOn = isOn(useApp().config, "canvas"); // Settings → General → Tabs and features
   const [syncing, setSyncing] = useState(false);
   const [toggled, setToggled] = useState<Set<string>>(new Set()); // groups folded/unfolded by hand
 
-  const load = useCallback(async () => setData(await api.get<Data>("/grades")), []);
-  useEffect(() => {
-    if (active) void load();
-  }, [active, load]);
+  const fetchGrades = useCallback(() => api.get<Data>("/grades"), []);
+  const { data, setData, reload: load } = useLoad(active ? fetchGrades : null, (err) => toast(errorText(err), { kind: "error" }));
 
   const courses = useMemo(() => data?.courses ?? [], [data]);
-  const latest = useRef(courses); // save() edits the latest list, even from an old Undo toast
-  latest.current = courses;
-  const course = courses[sel];
+  const latestRef = useLatest(courses); // save() edits the latest list, even from an old Undo toast
   const groups = useMemo(() => groupByTerm(courses), [courses]);
   const folded = (g: Group) => g.archived !== toggled.has(g.key); // archived terms start folded
   const visible = groups.flatMap((g) => (folded(g) ? [] : g.items));
+  // Until you pick one: the newest term's first class (not an archived one).
+  const sel = chosen ?? visible[0] ?? 0;
+  const course = courses[sel];
   const terms = [...new Set(courses.map((c) => c.term).filter(Boolean))];
   const currentTerm = () => {
     if (course && !course.archived) return course.term;
@@ -74,13 +67,6 @@ export default function GradesView({ active }: { active: boolean }) {
     return next;
   });
 
-  // The first time classes load, start on the newest term's first class (not an archived one).
-  const picked = useRef(false);
-  useEffect(() => {
-    if (!data || picked.current) return;
-    picked.current = true;
-    if (visible.length && !visible.includes(sel)) setSel(visible[0]);
-  }, [data, visible, sel]);
   // Canvas owns a synced class's name and the categories that came from Canvas: read-only here.
   const lockedCat = (k: Category) => !!course?.canvas?.categories.some((n) => n.toLowerCase() === k.name.toLowerCase());
   const readOnly = (what: string) =>
@@ -96,7 +82,7 @@ export default function GradesView({ active }: { active: boolean }) {
 
   /** Apply an edit to a copy of every course and save it all (the API recomputes the grades). */
   const save = async (edit: (c: Course[]) => void): Promise<string | void> => {
-    const copy: Course[] = JSON.parse(JSON.stringify(latest.current));
+    const copy: Course[] = JSON.parse(JSON.stringify(latestRef.current));
     edit(copy);
     try {
       setData(await api.put<Data>("/grades", { courses: copy }));
@@ -288,7 +274,7 @@ export default function GradesView({ active }: { active: boolean }) {
               ["Delete", deleteClass, "Delete the class (d)"],
               [course?.archived ? "Restore term" : "Archive term", () => archiveTerm(groupOf(sel)),
                 "Archive the selected class's term when it's over: it folds away at the bottom, and Canvas stops syncing it (a)"],
-              ["Canvas", () => setCanvasOpen(true), "Import classes, weights and scores from Canvas (they stay in sync)"],
+              ...(canvasOn ? [["Canvas", () => setCanvasOpen(true), "Import classes, weights and scores from Canvas (they stay in sync)"] as ToolItem] : []),
               ["Syllabus", () => void importSyllabus(), "Import a syllabus: grading categories, dates and tasks"],
             ]}
           />

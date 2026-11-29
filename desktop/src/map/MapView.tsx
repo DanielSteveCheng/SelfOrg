@@ -2,16 +2,14 @@
 // here as SVG. Click = select, double-click / Enter = open in its tab. Arrows jump to the
 // nearest node that way (connected ones first), +/- zoom, shift+arrows pan, 0 resets,
 // / finds, f / t show folders / tags, r refreshes, g opens the 3D view in the browser.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { api, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
 import { Dialog, Empty, inputCls, Panel, Toolbar } from "../components/ui";
 import { type NavTarget, useApp } from "../context";
-import { handleKeys, isTyping, useInterval } from "../util";
+import { handleKeys, isTyping, useInterval, useListSelection, useLoad } from "../util";
+import type { GraphNode as Node, Graph } from "../types";
 
-interface Node { id: string; kind: string; label: string; group: string; degree: number; x: number; y: number; path: string }
-interface Link { source: string; target: string; kind: string }
-interface Graph { nodes: Node[]; links: Link[] }
 
 const COLORS: Record<string, string> = {
   note: "#5b9cf0", folder: "#8d93a8", guide: "#4fc38a", cards: "#dcbc3f", sheet: "#9a7cf6", learn: "#ef5f6b", tag: "#3fc1d0",
@@ -32,7 +30,6 @@ function navTargetFor(n: { kind: string; path: string; label: string }): NavTarg
 export default function MapView({ active }: { active: boolean }) {
   const toast = useToast();
   const { navigate } = useApp();
-  const [graph, setGraph] = useState<Graph | null>(null);
   const [folders, setFolders] = useState(true);
   const [tags, setTags] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
@@ -42,16 +39,9 @@ export default function MapView({ active }: { active: boolean }) {
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setGraph(await api.get<Graph>(`/graph?folders=${folders}&tags=${tags}`));
-    } catch (err) {
-      toast(errorText(err), { kind: "error" });
-    }
-  }, [folders, tags, toast]);
-  useEffect(() => {
-    if (active) void load(); // refreshes each time you open the tab
-  }, [active, load]);
+  // Loaded each time you open the tab, and again when the folder / tag switches change.
+  const fetchGraph = useCallback(() => api.get<Graph>(`/graph?folders=${folders}&tags=${tags}`), [folders, tags]);
+  const { data: graph, reload: load } = useLoad(active ? fetchGraph : null, (err) => toast(errorText(err), { kind: "error" }));
 
   // Fit the layout into a 1000 x 700 box once per graph.
   const fit = useMemo(() => {
@@ -262,20 +252,20 @@ export default function MapView({ active }: { active: boolean }) {
 
 function FindDialog({ nodes, onPick, onClose }: { nodes: Node[]; onPick(id: string): void; onClose(): void }) {
   const [q, setQ] = useState("");
-  const [sel, setSel] = useState(0);
   const hits = nodes.filter((n) => n.label.toLowerCase().includes(q.toLowerCase())).slice(0, 50);
+  const { sel, setSel, next, prev, listRef: hitList } = useListSelection<HTMLUListElement>(hits.length);
   return (
     <Dialog title="Find on the map" onClose={onClose} width="max-w-md" onKeyDown={(e) => {
-      if (e.key === "ArrowDown") setSel((s) => Math.min(s + 1, hits.length - 1));
-      else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
+      if (e.key === "ArrowDown") next();
+      else if (e.key === "ArrowUp") prev();
       else if (e.key === "Enter" && hits[sel]) onPick(hits[sel].id);
       else return;
       e.preventDefault();
     }}>
       <input className={inputCls} value={q} onChange={(e) => { setQ(e.target.value); setSel(0); }} placeholder="Name…" aria-label="Find" data-autofocus />
-      <ul className="mt-2 max-h-[40vh] overflow-y-auto">
+      <ul ref={hitList} className="mt-2 max-h-[40vh] overflow-y-auto">
         {hits.map((n, i) => (
-          <li key={n.id} onClick={() => onPick(n.id)} className={`cursor-default rounded px-2 py-1 text-[0.85rem] ${i === sel ? "bg-raised" : ""}`}>
+          <li key={n.id} data-index={i} onClick={() => onPick(n.id)} className={`cursor-default rounded px-2 py-1 text-[0.85rem] ${i === sel ? "bg-raised" : ""}`}>
             <span style={{ color: COLORS[n.kind] }}>●</span> {n.label} <span className="text-muted">{KIND_LABEL[n.kind]}</span>
           </li>
         ))}

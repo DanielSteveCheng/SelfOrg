@@ -1,79 +1,63 @@
 // The Study tab: everything made from your notes (decks, cheat sheets, guides), and the
 // flashcard review (spaced repetition, core/srs.py). Keys match the TUI.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, desktop, errorText, pageUrl } from "../api";
+import { forwardRef, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { api, apiUrl, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
-import { type NavTarget, useApp } from "../context";
+import { type TabHandle, useApp } from "../context";
 import FolderTree from "../notes/FolderTree";
 import { folderPaths, pruneTree, type TreeNode } from "../types";
-import { isTyping, keyOf, useOnFocus, handleKeys } from "../util";
+import { isTyping, keyOf, useListSelection, useLoad, useOnFocus, handleKeys } from "../util";
 import GenerateDialog, { type GenerateRequest, KIND_LABEL, type StudyKind } from "./GenerateDialog";
+import type { StudyItem as Item, DeckCard as Card, Deck } from "../types";
 
-interface Item {
-  kind: StudyKind;
-  path: string;
-  abs: string;
-  title: string;
-  source: string;
-  total: number;
-  due: number;
-  new: number;
-  html: string | null;
-  html_abs: string | null;
-  extra: { instructions?: string; format?: string; sides?: string };
-}
 
 const ICON: Record<StudyKind, string> = { cards: "▲", sheet: "▣", guide: "◆" };
 const ICON_CLS: Record<StudyKind, string> = { cards: "text-warn", sheet: "text-accent", guide: "text-ok" };
 
-export default function StudyView({ request, active }: { request: (NavTarget & { n: number }) | null; active: boolean }) {
+function StudyView({ active }: { active: boolean }, ref: Ref<TabHandle>) {
   const toast = useToast();
   const { navigate } = useApp();
-  const [items, setItems] = useState<Item[] | null>(null);
-  const [sel, setSel] = useState(0);
   const [review, setReview] = useState<Item | null>(null);
   const [generate, setGenerate] = useState<GenerateRequest | null>(null);
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState<Item | null>(null);
   const [pageVersion, setPageVersion] = useState(0); // bumped to reload the preview (rebuild, regenerate)
   const [printing, setPrinting] = useState("");
-  const listRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const wantPath = useRef<string | null>(null);
 
+  // Loaded each time the tab opens; load() reloads after a change (and selects wantPath, if set).
+  const fetchItems = useCallback(() => api.get<Item[]>("/study/items"), []);
+  const { data: items, reload: reloadItems } =
+    useLoad(active ? fetchItems : null, (err) => toast(errorText(err), { kind: "error" }));
+  const list = items ?? [];
+  const { sel, setSel, next, prev, listRef } = useListSelection<HTMLDivElement>(list.length);
   const load = useCallback(async () => {
-    try {
-      const list = await api.get<Item[]>("/study/items");
-      setItems(list);
-      setPageVersion((v) => v + 1);
-      if (wantPath.current) {
-        const i = list.findIndex((x) => x.path === wantPath.current);
-        if (i >= 0) setSel(i);
-        wantPath.current = null;
-      }
-    } catch (err) {
-      toast(errorText(err), { kind: "error" });
+    const list = await reloadItems();
+    if (!list) return;
+    setPageVersion((v) => v + 1);
+    if (wantPath.current) {
+      const i = list.findIndex((x) => x.path === wantPath.current);
+      if (i >= 0) setSel(i);
+      wantPath.current = null;
     }
-  }, [toast]);
-
-  useEffect(() => {
-    if (active) void load();
-  }, [active, load]);
+  }, [reloadItems, setSel]);
   useOnFocus(() => active && !review && void load());
 
-  useEffect(() => {
-    if (request?.kind === "study") {
-      wantPath.current = request.path;
+  // Other tabs open a study item here (App's navigate()).
+  useImperativeHandle(ref, () => ({
+    open(target) {
+      if (target.kind !== "study") return;
+      wantPath.current = target.path;
       void load();
-    }
-  }, [request, load]);
+    },
+  }), [load]);
 
-  const list = items ?? [];
   const item = list[sel];
 
   // The print copy is the page as-is; the preview copy also scales itself to fit the frame.
-  const page = item ? pageUrl(`/study/page?path=${encodeURIComponent(item.path)}&v=${pageVersion}`) : "";
+  const page = item ? apiUrl(`${item.page}&v=${pageVersion}`) : "";
   const preview = item ? `${page}&fit=true` : "";
 
   const actions = {
@@ -123,8 +107,8 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isTyping(e) || review) return;
     const map: Record<string, () => unknown> = {
-      ArrowDown: () => setSel((s) => Math.min(s + 1, list.length - 1)),
-      ArrowUp: () => setSel((s) => Math.max(s - 1, 0)),
+      ArrowDown: next,
+      ArrowUp: prev,
       n: () => setPicking(true),
       Enter: () => actions.primary(),
       o: actions.focusPreview,
@@ -169,6 +153,7 @@ export default function StudyView({ request, active }: { request: (NavTarget & {
           {list.map((it, i) => (
             <div
               key={it.path}
+              data-index={i}
               role="option"
               aria-selected={i === sel}
               onClick={() => setSel(i)}
@@ -326,18 +311,7 @@ function NewDialog({ onPick, onClose }: { onPick(r: GenerateRequest): void; onCl
 
 // ---- review ---------------------------------------------------------------------------------
 
-interface Card {
-  id: string;
-  front: string;
-  back: string;
-  hint?: string;
-}
 
-interface Deck {
-  deck: { title: string; cards: Card[] };
-  queue: string[];
-  previews: Record<string, Record<string, string>>;
-}
 
 const RATINGS = [
   { key: "1", rating: "again", label: "Again", cls: "border-danger/70 text-danger" },
@@ -359,13 +333,18 @@ function Review({ item, onEnd }: { item: Item; onEnd(): void }) {
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let stale = false; // (switching decks quickly: only the last one's answer counts)
     void api.get<Deck>(`/study/deck?path=${encodeURIComponent(item.path)}`).then((d) => {
+      if (stale) return;
       const byId = new Map(d.deck.cards.map((c) => [c.id, c]));
       setData(d);
       setPreviews(d.previews);
       setQueue(d.queue.map((id) => byId.get(id)!).filter(Boolean));
       box.current?.focus();
     });
+    return () => {
+      stale = true;
+    };
   }, [item.path]);
 
   const card = queue[0];
@@ -451,3 +430,5 @@ function Review({ item, onEnd }: { item: Item; onEnd(): void }) {
     </div>
   );
 }
+
+export default forwardRef(StudyView);

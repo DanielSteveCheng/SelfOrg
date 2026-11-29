@@ -1,7 +1,8 @@
 // Shared building blocks. Every action is a button (mouse) that calls the same function
 // as its key binding (keyboard), like the TUI's Toolbar.
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { keyOf } from "../util";
+import { keyOf, useLatest } from "../util";
+import { icons } from "./icons";
 
 /** A selected / hoverable row in any list (tasks, tree, decks, classes, ...). */
 export const rowCls = (selected: boolean) => (selected ? "bg-raised ring-1 ring-accent/50" : "hover:bg-raised/50");
@@ -45,7 +46,7 @@ export function Button({ children, onClick, title, variant = "default", disabled
 
 /** [label, action, tooltip, name?]: tooltips name the key, e.g. "Mark done (space)". Give icon-only
  * buttons a short name (what screen readers say). */
-type ToolItem = [ReactNode, () => void, string, string?] | null;
+export type ToolItem = [ReactNode, () => void, string, string?] | null;
 
 export function Toolbar({ items, className = "" }: { items: ToolItem[]; className?: string }) {
   return (
@@ -93,6 +94,20 @@ export function Panel({ title, right, toolbar, children, className = "", bodyCla
   );
 }
 
+/** Esc closes this dialog when it's the topmost one (dialogs open on top of each other: Settings →
+ * Calendars → an event), wherever focus is. */
+export function useEscapeToClose(ref: { current: HTMLElement | null }, onClose: () => void) {
+  const close = useLatest(onClose);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const dialogs = document.querySelectorAll("[role=dialog]");
+      if (e.key === "Escape" && dialogs[dialogs.length - 1] === ref.current) close.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ref, close]);
+}
+
 /** A modal. Esc or a click outside closes it; focus starts on the first field. */
 export function Dialog({ title, onClose, children, footer, width = "max-w-lg", onKeyDown }: {
   title: ReactNode;
@@ -124,16 +139,7 @@ export function Dialog({ title, onClose, children, footer, width = "max-w-lg", o
   }, []);
   // Esc also works when focus fell outside (e.g. a button that got disabled); only the
   // topmost dialog closes.
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const dialogs = document.querySelectorAll("[role=dialog]");
-      if (e.key === "Escape" && dialogs[dialogs.length - 1] === ref.current) close.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useEscapeToClose(ref, onClose);
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4"
@@ -377,5 +383,57 @@ export function FormDialog({ title, fields, okLabel = "Save", onOk, onClose }: {
         <button type="submit" hidden />
       </form>
     </Dialog>
+  );
+}
+
+/** A segmented toggle (radio buttons that look like one control): Overview / Full text, Task / Event,
+ * day / week / month. `options`: [value, label, tooltip?]. "inset": the calendar's lighter look. */
+export function Segmented<T extends string>({ label, options, value, onChange, title, inset = false, className = "" }: {
+  label: string;
+  options: readonly (readonly [T, ReactNode, string?])[];
+  value: T;
+  onChange(value: T): void;
+  title?: string;
+  inset?: boolean;
+  className?: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} title={title}
+      className={`flex rounded-md border border-line ${inset ? "p-0.5" : "overflow-hidden"} ${className}`}>
+      {options.map(([v, text, tip]) => (
+        <button key={v} type="button" role="radio" aria-checked={value === v} title={tip} onClick={() => onChange(v)}
+          className={`${inset ? "rounded px-2.5 py-0.5" : "px-2.5 py-1"} ${value === v ? "bg-accent text-on-accent"
+            : inset ? "text-muted hover:text-fg" : "text-fg hover:bg-raised"}`}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A small label: a tag, a priority, "due Dec 4". `tone`: its colors; `className`: its size. */
+export function Badge({ children, tone = "bg-accent/15 text-accent", className = "py-0.5 text-[0.75rem]" }: {
+  children: ReactNode; tone?: string; className?: string;
+}) {
+  return <span className={`rounded px-1.5 ${tone} ${className}`}>{children}</span>;
+}
+
+/** A filter chip (a toggle button), optionally with ✕ to remove it. "explore": a dashed outline. */
+export function Chip({ children, on, onClick, title, onRemove, removeLabel, explore }: {
+  children: ReactNode; on: boolean; onClick: () => void; title: string;
+  onRemove?: () => void; removeLabel?: string; explore?: boolean;
+}) {
+  return (
+    <span className={`group inline-flex items-center rounded-full border text-[0.8rem] ${on ? "border-accent bg-accent text-on-accent"
+      : explore ? "border-dashed border-accent/60 hover:bg-raised" : "border-line hover:bg-raised"}`}>
+      <button className="inline-flex items-center gap-1 py-0.5 pl-2.5 pr-1.5" aria-pressed={on} onClick={onClick} title={title}>
+        {children}
+      </button>
+      {onRemove && (
+        <button className="mr-1 rounded-full p-0.5 opacity-50 hover:opacity-100" onClick={onRemove} title={removeLabel} aria-label={removeLabel}>
+          {icons.close}
+        </button>
+      )}
+    </span>
   );
 }

@@ -1,51 +1,55 @@
 // Notes windows: search, tags, trash and export.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, rowCls } from "../components/ui";
-import { keyOf } from "../util";
+import { keyOf, useListSelection, useLoad } from "../util";
+import type { SearchHit as Hit, TagIndex as Tags, TrashItem } from "../types";
 
 /** A keyboard-friendly list: ↑/↓ to move, Enter or double-click to pick. */
 function useListKeys<T>(items: T[], onPick: (item: T) => void) {
-  const [sel, setSel] = useState(0);
-  useEffect(() => setSel((s) => Math.min(s, Math.max(0, items.length - 1))), [items.length]);
+  const { sel, setSel, next, prev, listRef } = useListSelection<HTMLUListElement>(items.length);
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") setSel((s) => Math.min(s + 1, items.length - 1));
-    else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
+    if (e.key === "ArrowDown") next();
+    else if (e.key === "ArrowUp") prev();
     else if (e.key === "Enter" && items[sel] !== undefined) onPick(items[sel]);
     else return;
     e.preventDefault();
   };
-  return { sel, setSel, onKeyDown };
+  return { sel, setSel, onKeyDown, listRef };
 }
 
 const listRow = (on: boolean) => `cursor-default px-3 py-1.5 text-[0.85rem] ${rowCls(on)}`;
 
 // ---- search -----------------------------------------------------------------------------
 
-interface Hit {
-  path: string;
-  line: number;
-  text: string;
-}
 
 export function SearchDialog({ onOpen, onClose }: { onOpen(path: string, line: number): void; onClose(): void }) {
   const [q, setQ] = useState("");
-  const [hits, setHits] = useState<Hit[]>([]);
-  const timer = useRef(0);
+  const [results, setResults] = useState<Hit[]>([]);
+  const hits = q.trim() ? results : [];
   const pick = (h: Hit) => {
     onClose();
     onOpen(h.path, h.line);
   };
   const { sel, setSel, onKeyDown } = useListKeys(hits, pick);
 
+  // Search 200 ms after typing stops; an answer for older text is ignored.
   useEffect(() => {
-    clearTimeout(timer.current);
-    if (!q.trim()) return setHits([]);
-    timer.current = window.setTimeout(async () => {
-      setHits(await api.get<Hit[]>(`/notes/search?q=${encodeURIComponent(q)}`));
-      setSel(0);
+    const query = q.trim();
+    if (!query) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      void api.get<Hit[]>(`/notes/search?q=${encodeURIComponent(query)}`).then((found) => {
+        if (stale) return;
+        setResults(found);
+        setSel(0);
+      });
     }, 200);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [q, setSel]);
 
   return (
@@ -68,7 +72,6 @@ export function SearchDialog({ onOpen, onClose }: { onOpen(path: string, line: n
 
 // ---- tags --------------------------------------------------------------------------------
 
-type Tags = Record<string, { path: string; line: number }[]>;
 
 export function TagsDialog({ initial, onOpen, onClose }: { initial?: string; onOpen(path: string, line: number): void; onClose(): void }) {
   const [tags, setTags] = useState<Tags>({});
@@ -82,13 +85,13 @@ export function TagsDialog({ initial, onOpen, onClose }: { initial?: string; onO
   });
   const usesRef = useRef<HTMLUListElement>(null);
 
+  const selectTag = tagKeys.setSel;
   useEffect(() => {
     void api.get<Tags>("/notes/tags").then((t) => {
       setTags(t);
-      if (initial && t[initial]) tagKeys.setSel(Object.keys(t).indexOf(initial));
+      if (initial && t[initial]) selectTag(Object.keys(t).indexOf(initial));
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initial, selectTag]);
 
   return (
     <Dialog title="Tags" onClose={onClose} width="max-w-2xl">
@@ -136,23 +139,15 @@ export function TagsDialog({ initial, onOpen, onClose }: { initial?: string; onO
 
 // ---- trash ---------------------------------------------------------------------------------
 
-interface TrashItem {
-  id: string;
-  name: string;
-  original: string | null;
-  deleted: string | null;
-  is_dir: boolean;
-  size: number;
-}
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 export function TrashDialog({ onChanged, onClose }: { onChanged(): void; onClose(): void }) {
   const toast = useToast();
-  const [items, setItems] = useState<TrashItem[]>([]);
   const [confirm, setConfirm] = useState<"one" | "all" | null>(null);
-  const load = async () => setItems(await api.get<TrashItem[]>("/trash"));
-  useEffect(() => void load(), []);
+  const fetchTrash = useCallback(() => api.get<TrashItem[]>("/trash"), []);
+  const { data, reload: load } = useLoad(fetchTrash, (err) => toast(errorText(err), { kind: "error" }));
+  const items = data ?? [];
 
   const restore = async (item = items[keys.sel]) => {
     if (!item) return;

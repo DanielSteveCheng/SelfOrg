@@ -1,15 +1,15 @@
 // The Notes tab: folder tree, the editor (live preview, autosave), Preview, and the Notes
 // windows (search, tags, trash, export, Organize, study material, syllabus).
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, desktop, errorText, pageUrl, runJob, waitJob } from "../api";
+import { forwardRef, type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { api, ApiError, desktop, errorText, pageUrl } from "../api";
 import { useToast } from "../components/toast";
 import { ChoiceDialog, Empty, Panel, PromptDialog, Toolbar } from "../components/ui";
-import { type NavTarget, useApp } from "../context";
+import { type TabHandle, useApp } from "../context";
 import GenerateDialog, { type GenerateRequest, KIND_LABEL, type StudyKind } from "../study/GenerateDialog";
-import { handleKeys, isTyping, useInterval, useOnFocus } from "../util";
-import type { Job } from "../types";
-import { Recorder } from "./recorder";
-import { appendLines, findBlock, insertBlock } from "./transcriptBlock";
+import { handleKeys, isTyping, useLatest, useLoad, useOnFocus } from "../util";
+import { useAutosave } from "./useAutosave";
+import { useClaudeNotes } from "./useClaudeNotes";
+import { type RecordingSession, useRecording } from "./useRecording";
 import * as formatting from "./commands";
 import NoteEditor, { type EditorHandle } from "./NoteEditor";
 import { ExportDialog, SearchDialog, TagsDialog, TrashDialog } from "./dialogs";
@@ -17,105 +17,44 @@ import FolderTree, { findNode, type TreeHandle } from "./FolderTree";
 import type { TreeNode } from "../types";
 import { readSyllabus, SyllabusReviewDialog } from "../syllabus/SyllabusDialog";
 import AskPanel, { type Source } from "./AskPanel";
-import { type Found, FoundItems } from "./FoundItems";
-
-interface NoteFile {
-  path: string;
-  name: string;
-  text: string;
-  version: string;
-  abs: string;
-}
+import { FoundItems } from "./FoundItems";
+import type { NoteFile } from "../types";
 
 type Prompt = { kind: "note" | "folder" | "rename"; initial: string; folder: string; target?: string };
 
-const AUTOSAVE_MS = 1000;
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
-export default function NotesView({ request }: { request: (NavTarget & { n: number }) | null }) {
+function NotesView(_props: object, ref: Ref<TabHandle>) {
   const toast = useToast();
   const { state, navigate, vaultPath } = useApp();
-  const [nodes, setNodes] = useState<TreeNode[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState<NoteFile | null>(null);
   const [docKey, setDocKey] = useState("");
-  const [dirty, setDirty] = useState(false);
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [previewHtml, setPreviewHtml] = useState("");
   const [live, setLive] = useState(state.live_preview !== false);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [dialog, setDialog] = useState<null | "search" | "trash" | "export" | { tags: string } | { generate: GenerateRequest }>(null);
   const [syllabus, setSyllabus] = useState<{ jobId: string; plan: Parameters<typeof SyllabusReviewDialog>[0]["plan"] } | null>(null);
-  // Organize (the whole note) or notes from a recording's transcript (blockId set).
-  const [organize, setOrganize] = useState<null | {
-    path: string; source: string; text: string | null; html: string; busy: boolean; blockId?: string;
-  }>(null);
-  // "Found …" prompts from a recording: their own panel, so inserting or closing the notes keeps them.
-  const [found, setFound] = useState<null | { path: string; blockId: string; audio: string; items: Found[]; n: number }>(null);
-  const [rec, setRec] = useState<null | { blockId: string; status: string; waiting: number; seconds: number; level: number }>(null);
-  const recorder = useRef<{ recorder: Recorder; session: string; blockId: string; audio: string; note: string; queue: Promise<void>; waiting: number } | null>(null);
-  const [player, setPlayer] = useState<null | { path: string; at: number; n: number }>(null);
-  const audioEl = useRef<HTMLAudioElement>(null);
+  const recorder = useRef<RecordingSession | null>(null); // a recording in progress (see useRecording)
   const [confirmAccept, setConfirmAccept] = useState(false);
   const [ask, setAsk] = useState<"closed" | "side" | "full">("closed"); // the Ask chat (bubble, bottom right)
 
   const editor = useRef<EditorHandle>(null);
   const tree = useRef<TreeHandle>(null);
-  const draft = useRef(""); // the editor's current text
-  const saved = useRef(""); // the text last saved / loaded
-  const noteRef = useRef<NoteFile | null>(null);
-  noteRef.current = note;
-  const timer = useRef(0);
+  const noteRef = useLatest<NoteFile | null>(note);
   const pendingLine = useRef<number | null>(null);
   const focusOnLoad = useRef(false); // a brand-new note: start typing right away
 
-  const loadTree = useCallback(async () => {
-    try {
-      setNodes(await api.get<TreeNode[]>("/notes/tree"));
-    } catch (err) {
-      toast(errorText(err), { kind: "error", title: "Couldn't read the vault" });
-    }
-  }, [toast]);
-  useEffect(() => void loadTree(), [loadTree]);
+  const fetchTree = useCallback(() => api.get<TreeNode[]>("/notes/tree"), []);
+  const treeLoad = useLoad(fetchTree, (err) => toast(errorText(err), { kind: "error", title: "Couldn't read the vault" }));
+  const nodes = treeLoad.data ?? [];
+  const loadTree = treeLoad.reload;
 
-  // ---- saving --------------------------------------------------------------------------
+  // ---- saving (see useAutosave) -----------------------------------------------------------
 
-  const saveNow = useCallback(async (keepalive = false) => {
-    clearTimeout(timer.current);
-    const n = noteRef.current;
-    if (!n || draft.current === saved.current) return;
-    const text = draft.current;
-    try {
-      // keep_both: if another computer changed it meanwhile, their version is kept as a
-      // "(synced copy …)" note next to it, like the TUI.
-      const r = await api.put<{ version: string; synced_copy: string | null }>(
-        "/notes/file", { path: n.path, text, version: n.version, keep_both: true }, keepalive);
-      saved.current = text;
-      noteRef.current = { ...n, version: r.version };
-      setNote((cur) => (cur && cur.path === n.path ? { ...cur, version: r.version } : cur));
-      setDirty(draft.current !== text);
-      if (r.synced_copy) {
-        toast(`This note changed on another device; their version is saved as ${r.synced_copy}.`, { kind: "warning", timeout: 10000 });
-        void loadTree();
-      }
-    } catch (err) {
-      toast(errorText(err), { kind: "error", title: "Couldn't save" });
-    }
-  }, [toast, loadTree]);
-
-  useEffect(() => {
-    const flush = () => void saveNow(true);
-    window.addEventListener("beforeunload", flush);
-    return () => window.removeEventListener("beforeunload", flush);
-  }, [saveNow]);
-
-  const onChange = (text: string) => {
-    draft.current = text;
-    setDirty(text !== saved.current);
-    clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void saveNow(), AUTOSAVE_MS);
-  };
+  const { dirty, draft, saved, saveNow, onChange, loaded } = useAutosave({ noteRef, setNote, onSyncedCopy: loadTree });
 
   // ---- opening ---------------------------------------------------------------------------
 
@@ -135,9 +74,8 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
     await saveNow();
     try {
       const file = await api.get<NoteFile>(`/notes/file?path=${encodeURIComponent(path)}`);
-      draft.current = saved.current = file.text;
+      loaded(file.text);
       setNote(file);
-      setDirty(false);
       setMode("edit");
       setSelected(path);
       expandTo(path);
@@ -146,7 +84,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
     } catch (err) {
       toast(errorText(err), { kind: "error" });
     }
-  }, [saveNow, toast]);
+  }, [saveNow, toast, loaded]);
 
   useEffect(() => {
     if (!docKey) return;
@@ -160,11 +98,13 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
     return () => clearTimeout(id);
   }, [docKey]);
 
-  // Requests from other tabs (weekly review, Ask citations, Map, ...).
-  useEffect(() => {
-    if (request?.kind === "note") void openNote(request.path, request.line);
-    else if (request?.kind === "tag") setDialog({ tags: request.tag });
-  }, [request, openNote]);
+  // Other tabs open notes and tags here (weekly review, Ask citations, Map, ...): App's navigate().
+  useImperativeHandle(ref, () => ({
+    open(target) {
+      if (target.kind === "note") void openNote(target.path, target.line);
+      else if (target.kind === "tag") setDialog({ tags: target.tag });
+    },
+  }), [openNote]);
 
   // Picked up changes from other computers when the window comes back (if nothing unsaved).
   useOnFocus(async () => {
@@ -174,7 +114,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
     try {
       const file = await api.get<NoteFile>(`/notes/file?path=${encodeURIComponent(n.path)}`);
       if (file.version !== n.version && file.text !== saved.current) {
-        draft.current = saved.current = file.text;
+        loaded(file.text);
         setNote(file);
         setDocKey(`${n.path}:${Date.now()}`);
       }
@@ -185,8 +125,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
 
   const closeNote = () => {
     setNote(null);
-    draft.current = saved.current = "";
-    setDirty(false);
+    loaded("");
   };
 
   const openWiki = async (target: string) => {
@@ -220,6 +159,26 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
   };
 
   /** Rename or move `from` to `to` (relative to the vault), keeping the open note open. */
+  // Recording: the live transcript goes into the open note (or a new "Recording …" note).
+  const recording = useRecording({
+    sessionRef: recorder, editor, noteRef, saveNow,
+    ensureNote: async () => {
+      if (noteRef.current) return noteRef.current;
+      const d = new Date();
+      const name = `Recording ${d.toISOString().slice(0, 10)} ${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+      const file = await api.post<NoteFile>("/notes/note", { folder: folderForNew(), name });
+      await loadTree();
+      await openNote(file.path);
+      return file;
+    },
+    onSaved: (blockId) => recordingSaved(blockId),
+  });
+  const { rec, player, playAt, audioEl } = recording;
+
+  // Claude: Organize, notes from a recording, Found prompts, the study guide (see useClaudeNotes).
+  const claudeNotes = useClaudeNotes({ noteRef, draft, editor, saveNow, loadTree, openNote });
+  const { organize, setOrganize, found, setFound, acceptOrganized, saveOrganizedAsNew } = claudeNotes;
+
   const move = async (from: string, to: string) => {
     await saveNow();
     const { path } = await api.post<{ path: string }>("/notes/rename", { path: from, new_path: to });
@@ -302,205 +261,18 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
         return !on;
       });
     },
-    record: () => void (recorder.current ? stopRecording() : startRecording()),
-    /** Claude: notes from a transcript block, shown side by side like Organize. */
-    cleanup: async (blockId: string, again = false) => {
-      const path = noteRef.current?.path;
-      if (!path) return;
-      await saveNow();
-      setOrganize({ path, source: draft.current, text: null, html: "", busy: true, blockId });
-      if (!again) { // "Try again" only rewrites the notes: the Found prompts (some maybe added already) stay
-        void findSchedule(path, blockId);
-        void updateGuide(path, blockId);
-      }
-      try {
-        const r = await runJob<{ text: string }>("/transcribe/cleanup", { path, block_id: blockId });
-        const { html } = await api.post<{ html: string }>("/notes/render", { text: r.text, title: "Notes" });
-        setOrganize((o) => (o && o.blockId === blockId ? { ...o, text: r.text, html, busy: false } : o));
-      } catch (err) {
-        setOrganize(null);
-        toast(errorText(err), { kind: "error", title: "Claude couldn't write the notes" });
-      }
-    },
-    organize: async (path = note?.path) => {
-      if (!path) return toast("Open a note to organize first.", { kind: "warning" });
-      await saveNow();
-      const source = draft.current;
-      setOrganize({ path, source, text: null, html: "", busy: true });
-      try {
-        const r = await runJob<{ text: string }>("/notes/organize", { path });
-        const { html } = await api.post<{ html: string }>("/notes/render", { text: r.text, title: "Organized" });
-        setOrganize((o) => (o && o.path === path ? { ...o, text: r.text, html, busy: false } : o));
-      } catch (err) {
-        setOrganize(null);
-        toast(errorText(err), { kind: "error", title: "Couldn't organize" });
-      }
-    },
+    record: recording.toggle,
+    cleanup: claudeNotes.cleanup,
+    organize: claudeNotes.organizeNote,
   };
 
-  // ---- recording (microphone -> live transcript block) ----------------------------------
-
-  useInterval(() => {
-    const r = recorder.current;
-    if (r) setRec((s) => (s ? { ...s, seconds: r.recorder.seconds, level: r.recorder.level, waiting: r.waiting } : s));
-  }, rec ? 250 : 0);
-
-  const startRecording = async () => {
-    if (recorder.current) return;
-    let n = noteRef.current;
-    if (!n) {
-      const d = new Date();
-      const name = `Recording ${d.toISOString().slice(0, 10)} ${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
-      const file = await api.post<NoteFile>("/notes/note", { folder: folderForNew(), name });
-      await loadTree();
-      await openNote(file.path);
-      n = file;
-    }
-    await saveNow();
-    setRec({ blockId: "", status: "Loading the speech model…", waiting: 0, seconds: 0, level: 0 });
-    try {
-      const status = await api.get<{ available: boolean; loaded: boolean }>("/transcribe/status");
-      if (!status.available) throw new Error("Transcription isn't installed. In the SelfOrg folder run: pip install -e \".[transcribe]\"");
-      if (!status.loaded) {
-        toast("Loading the speech model. The very first time it's downloaded (about 1.6 GB), so this can take a few minutes.", { timeout: 9000 });
-        await waitJob(await api.post<Job>("/transcribe/load"), 1000);
-      }
-      const s = await api.post<{ session: string; block_id: string; header: string; audio: string }>("/transcribe/sessions", { note: n.path });
-      const state = { recorder: null as unknown as Recorder, session: s.session, blockId: s.block_id, audio: s.audio, note: n.path, queue: Promise.resolve(), waiting: 0 };
-      state.recorder = new Recorder((piece) => {
-        state.waiting += 1;
-        state.queue = state.queue.then(async () => {
-          try {
-            const r = await api.postBytes<{ lines: string[] }>(`/transcribe/sessions/${s.session}/chunk?offset=${piece.offset.toFixed(2)}`, piece.pcm);
-            const view = editor.current?.view();
-            if (view && r.lines.length) appendLines(view, s.block_id, r.lines);
-          } catch (err) {
-            toast(errorText(err), { kind: "error", title: "Transcription" });
-          } finally {
-            state.waiting -= 1;
-          }
-        });
-      });
-      await state.recorder.start(); // asks for the microphone
-      recorder.current = state;
-      const view = editor.current?.view();
-      if (view) insertBlock(view, s.header);
-      editor.current?.record(s.block_id);
-      setRec({ blockId: s.block_id, status: "Recording", waiting: 0, seconds: 0, level: 0 });
-    } catch (err) {
-      setRec(null);
-      const msg = errorText(err);
-      toast(/Permission|NotAllowed|denied/i.test(msg)
-        ? "SelfOrg can't use the microphone. Allow it in Windows Settings → Privacy & security → Microphone (\"Let desktop apps access your microphone\")."
-        : msg, { kind: "error", title: "Couldn't start recording", timeout: 12000 });
-    }
-  };
-
-  const stopRecording = async () => {
-    const r = recorder.current;
-    if (!r) return;
-    setRec((s) => s && { ...s, status: "Finishing the transcript…" });
-    const audio = await r.recorder.stop();
-    await r.queue; // the last pieces
-    setRec((s) => s && { ...s, status: "Saving the recording…" });
-    try {
-      await api.postBytes(`/transcribe/sessions/${r.session}/audio`, audio);
-    } catch (err) {
-      toast(errorText(err), { kind: "error", title: "Couldn't save the recording" });
-    }
-    recorder.current = null;
-    editor.current?.record(null);
-    setRec(null);
-    await saveNow();
+  function recordingSaved(blockId: string) {
     void loadTree();
     toast("Recording saved with its transcript.", {
       kind: "success", timeout: 12000,
-      action: { label: "Notes with Claude", run: () => void actions.cleanup(r.blockId) },
+      action: { label: "Notes with Claude", run: () => void actions.cleanup(blockId) },
     });
-  };
-
-  /** Play a recording (path relative to the note's folder) from a second. */
-  const playAt = (audio: string, at: number) => {
-    const n = noteRef.current;
-    if (!n) return;
-    if (recorder.current?.audio === audio) {
-      return toast("The recording is saved when you stop; then you can play it.", { kind: "warning" });
-    }
-    const folder = parentOf(n.path);
-    setPlayer((p) => ({ path: folder ? `${folder}/${audio}` : audio, at, n: (p?.n ?? 0) + 1 }));
-  };
-
-  useEffect(() => {
-    const el = audioEl.current;
-    if (!player || !el) return;
-    const go = () => {
-      el.currentTime = player.at;
-      void el.play().catch(() => {});
-    };
-    if (el.readyState >= 1) go();
-    else el.addEventListener("loadedmetadata", go, { once: true });
-  }, [player]);
-
-  const acceptOrganized = () => {
-    const v = editor.current?.view();
-    if (!organize?.text || !v || note?.path !== organize.path) return;
-    if (organize.blockId) {
-      // Notes from a recording go right below its transcript, which stays as it is.
-      const block = findBlock(v.state.doc, organize.blockId);
-      if (!block) return toast("That transcript isn't in the note any more.", { kind: "warning" });
-      v.dispatch({ changes: { from: block.to, insert: "\n\n" + organize.text.trimEnd() + "\n" } });
-      void saveNow();
-      setOrganize(null);
-      toast("Notes added below the transcript. Ctrl+Z undoes it.", { timeout: 6000 });
-      return;
-    }
-    // A normal edit, so Ctrl+Z / Undo brings the original back.
-    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: organize.text } });
-    void saveNow();
-    setOrganize(null);
-    toast("Note replaced with the organized version. Ctrl+Z (or ↶) undoes it.", { timeout: 6000 });
-  };
-
-  const saveOrganizedAsNew = async () => {
-    if (!organize?.text) return;
-    const { path } = await api.post<{ path: string }>("/notes/save-copy", {
-      path: organize.path, text: organize.text, label: organize.blockId ? "notes" : "organized" });
-    setOrganize(null);
-    await loadTree();
-    await openNote(path);
-    toast(`Saved as ${path}. Your original note is unchanged.`);
-  };
-
-  /** Due dates, quizzes, office hours... in a recording, shown as "Found …" prompts next to the notes. */
-  const findSchedule = async (path: string, blockId: string) => {
-    try {
-      const r = await runJob<{ items: Found[]; audio: string }>("/transcribe/find", { path, block_id: blockId });
-      if (r.items.length) setFound((f) => ({ path, blockId, audio: r.audio, items: r.items, n: (f?.n ?? 0) + 1 }));
-      else toast("Nothing to schedule was mentioned in this recording.");
-    } catch (err) {
-      toast(errorText(err), { kind: "warning", title: "Couldn't look for due dates" });
-    }
-  };
-
-  /** Add what's new in the recording to the note's study guide (in the speaker's words). Once per
-   * transcript per session, so "Notes with Claude" again doesn't keep rewriting it. */
-  const guided = useRef(new Set<string>());
-  const updateGuide = async (path: string, blockId: string) => {
-    const key = `${path}#${blockId}`;
-    if (guided.current.has(key)) return;
-    guided.current.add(key);
-    try {
-      const r = await runJob<{ path: string; created: boolean }>("/transcribe/guide", { path, block_id: blockId });
-      await loadTree();
-      toast(`${r.created ? "Started a study guide" : "Added the new material to the study guide"}: ${r.path}`, {
-        kind: "success", timeout: 12000,
-        action: { label: "Open in Study", run: () => navigate({ kind: "study", path: r.path }) },
-      });
-    } catch (err) {
-      guided.current.delete(key);
-      toast(errorText(err), { kind: "warning", title: "Couldn't update the study guide" });
-    }
-  };
+  }
 
   const studyDone = async (r: { kind: StudyKind; path: string }) => {
     await loadTree();
@@ -710,7 +482,7 @@ export default function NotesView({ request }: { request: (NavTarget & { n: numb
             <div className="flex items-center gap-2 border-t border-line px-3 py-1.5">
               <span className="max-w-60 truncate text-[0.8rem] text-muted" title={player.path}>🎧 {player.path.split("/").pop()}</span>
               <audio ref={audioEl} controls src={pageUrl(`/audio?path=${encodeURIComponent(player.path)}`)} className="h-8 flex-1" aria-label="Recording player" />
-              <button className="text-muted hover:text-fg" title="Close the player" onClick={() => setPlayer(null)}>✕</button>
+              <button className="text-muted hover:text-fg" title="Close the player" onClick={recording.closePlayer}>✕</button>
             </div>
           )}
         </Panel>
@@ -862,3 +634,4 @@ function HtmlPage({ html, onWiki, label }: { html: string; onWiki(target: string
   );
 }
 
+export default forwardRef(NotesView);

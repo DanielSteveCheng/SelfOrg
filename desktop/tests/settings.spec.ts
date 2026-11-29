@@ -25,7 +25,7 @@ test("settings: grouped by tab, saved to config.toml (keeping the file's comment
   await expect(settings.getByRole("tab", { name: "Today" })).toHaveAttribute("aria-selected", "true");
   await settings.getByRole("textbox", { name: "Your name" }).fill("Sam");
   await page.keyboard.press("Enter");
-  await expect.poll(() => fs.readFileSync(config, "utf8")).toMatch(/^name = "Sam"  # shown in the greeting$/m);
+  await expect.poll(() => fs.readFileSync(config, "utf8")).toMatch(/^name = "Sam" {2}# shown in the greeting$/m);
   await settings.getByRole("combobox").filter({ hasText: "Celsius" }).selectOption("celsius");
   await expect.poll(() => fs.readFileSync(config, "utf8")).toContain('temperature_unit = "celsius"');
   await settings.getByRole("textbox", { name: "Stock refresh seconds" }).fill("-5");
@@ -70,4 +70,31 @@ test("stocks: import a Fidelity positions file", async () => {
   await expect(page.getByText(/Added 3: VTI, BRK-B, FXAIX. 1 already/)).toBeVisible();
   await expect.poll(() => s.file("_watchlist.md")).toContain("- BRK-B");
   expect(s.file("_watchlist.md")).not.toContain("SPAXX");
+});
+
+test("settings: turn tabs and features off (hidden, not deleted) and back on", async () => {
+  const { page } = s;
+  const config = path.join(s.tmp, "home", "config.toml");
+  const tabs = page.getByRole("navigation", { name: "Tabs" });
+  await expect(tabs.getByRole("tab", { name: "Grades" })).toBeVisible();
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("switch", { name: "Grades tab" }).click();
+  await settings.getByRole("switch", { name: "Canvas" }).click();
+  await expect.poll(() => fs.readFileSync(config, "utf8")).toContain('disabled = "grades, canvas"');
+  await expect(tabs.getByRole("tab", { name: "Grades" })).toHaveCount(0);
+  await expect(settings.getByRole("tab", { name: "Grades" })).toHaveCount(0); // its settings section too
+  await settings.getByRole("button", { name: "Done" }).click();
+
+  // Number keys follow the tabs that are left (Feed moves up to 6); Canvas leaves the task list.
+  await page.keyboard.press("6");
+  await expect(tabs.getByRole("tab", { name: "Feed" })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("1");
+  await expect(page.getByRole("button", { name: "Canvas" })).toHaveCount(0);
+
+  await page.keyboard.press("Control+,");
+  await settings.getByRole("switch", { name: "Grades tab" }).click();
+  await settings.getByRole("switch", { name: "Canvas" }).click();
+  await expect.poll(() => fs.readFileSync(config, "utf8")).toContain('disabled = ""');
+  await expect(tabs.getByRole("tab", { name: "Grades" })).toBeVisible();
 });

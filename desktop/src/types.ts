@@ -139,6 +139,7 @@ export interface Config {
   remind_minutes_before: number;
   task_reminder_time: string;
   transcribe_model: string;
+  disabled: string; // tabs / features turned off, e.g. "grades, canvas"
   config_path: string;
   editable: boolean; // false: started without a settings file (PUT /config refuses)
 }
@@ -187,3 +188,155 @@ export function pruneTree(nodes: TreeNode[], query = "", skipFolder: (n: TreeNod
 /** Paths of every folder in a tree (to expand them all, e.g. while filtering). */
 export const folderPaths = (nodes: TreeNode[]): string[] =>
   nodes.flatMap((n) => (n.type === "folder" ? [n.path, ...folderPaths(n.children ?? [])] : []));
+
+export type StudyKind = "guide" | "cards" | "sheet";
+
+// ---- API shapes used by one tab (kept here so this file is the one picture of what the API returns) ----
+
+export type FeedItem = {
+  id: string;
+  kind: "paper" | "news";
+  title: string;
+  url: string;
+  source: string; // the API it came from
+  venue: string;
+  authors: string[];
+  date: string;
+  abstract: string;
+  pdf: string;
+  doi: string;
+  arxiv: string;
+  cited_by: number | null;
+  query: string;
+  tags: string[];
+  summary: string;
+  summary_from: string; // "pdf" | "page" | "abstract"
+  found: string;
+  read: boolean;
+  explore: string;
+};
+
+export type FeedExplore = { id: string; topic: string; source_id: string; source_title: string; date: string; queries: string[] };
+
+export type FeedConfig = { keywords: string[]; news: boolean; daily: boolean; news_sources: string[]; has_key: boolean };
+
+export type FeedData = {
+  config: FeedConfig;
+  items: FeedItem[];
+  saved: FeedItem[]; // kept in the vault (synced)
+  explores: FeedExplore[];
+  refreshed: string | null;
+  problems: string[];
+  refreshing: string | null;
+};
+
+export type Found = {
+  title: string;
+  kind: string; // assignment | exam | quiz | reading | office_hours | class_change | other
+  date: string; // "" when no day was said
+  start: string;
+  end: string;
+  location: string;
+  detail: string;
+  quote: string;
+  time: string; // "[12:34]"
+  target: "task" | "event"; // Claude's suggestion
+  matches: Existing[]; // similar things already scheduled: ask before adding
+};
+
+/** Something already on a to-do list, the calendar or Canvas. */
+export type Existing = { where: "task" | "event" | "canvas"; title: string; date: string; start: string };
+
+export interface GradeScore { name: string; earned: number; possible: number; date: string }
+
+export interface GradeCategory { name: string; weight: number; drop_lowest: number; scores: GradeScore[]; average: number | null }
+
+export interface CanvasLink { id: number; title: string; current_score: number | null; current_grade: string; synced: string; categories: string[] }
+
+export interface Course {
+  name: string; target: string; term: string; archived: boolean; categories: GradeCategory[];
+  current: number | null; letter: string; explain: string[]; canvas?: CanvasLink | null;
+}
+
+export interface GradesData { courses: Course[]; scale: { letter: string; min: number }[]; term_now: string; term_next: string }
+
+export interface StudyItem {
+  kind: StudyKind;
+  path: string;
+  page: string; // its own signed page address (no API token: the page runs its own scripts)
+  abs: string;
+  title: string;
+  source: string;
+  total: number;
+  due: number;
+  new: number;
+  html: string | null;
+  html_abs: string | null;
+  extra: { instructions?: string; format?: string; sides?: string };
+}
+
+export interface DeckCard {
+  id: string;
+  front: string;
+  back: string;
+  hint?: string;
+}
+
+export interface Deck {
+  deck: { title: string; cards: DeckCard[] };
+  queue: string[];
+  previews: Record<string, Record<string, string>>;
+}
+
+export interface CanvasSettings {
+  url: string;
+  has_token: boolean;
+  ready: boolean;
+}
+
+export interface LearnSummary {
+  name: string;
+  done: number;
+  total: number;
+  materials: number;
+}
+
+export interface LearnTopic extends LearnSummary {
+  path: string;
+  text: string;
+  version: string;
+  chat: { role: "you" | "tutor"; text: string }[];
+  files: { name: string; path: string; abs: string; size: number }[];
+}
+
+export interface GraphNode { id: string; kind: string; label: string; group: string; degree: number; x: number; y: number; path: string }
+
+export interface GraphLink { source: string; target: string; kind: string }
+
+export interface Graph { nodes: GraphNode[]; links: GraphLink[] }
+
+export interface SearchHit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+export type TagIndex = Record<string, { path: string; line: number }[]>;
+
+export interface TrashItem {
+  id: string;
+  name: string;
+  original: string | null;
+  deleted: string | null;
+  is_dir: boolean;
+  size: number;
+}
+
+/** A note as GET /notes/file returns it (version: for 409 conflict checks when saving). */
+export interface NoteFile {
+  path: string;
+  name: string;
+  text: string;
+  version: string;
+  abs: string;
+}

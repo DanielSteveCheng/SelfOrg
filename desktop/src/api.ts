@@ -16,7 +16,8 @@ interface Bridge {
     toggleMaximize(): Promise<boolean>;
     close(): Promise<void>;
     state(): Promise<{ maximized: boolean }>;
-    onState(callback: (state: { maximized: boolean }) => void): () => void;
+    onState(callback: (state: { maximized: boolean }) => void): number; // an id for offState
+    offState(id: number): void;
   };
 }
 
@@ -113,6 +114,11 @@ export async function blobUrl(path: string): Promise<{ url: string; headers: Hea
   const res = await fetch(base + path, { headers: { "X-SelfOrg-Token": token } });
   if (!res.ok) throw new ApiError(res.status, res.statusText);
   return { url: URL.createObjectURL(await res.blob()), headers: res.headers };
+}
+
+/** An API address with no token in it: for study pages, whose signed address is all they need. */
+export function apiUrl(path: string): string {
+  return base + path;
 }
 
 /** A page served by the API, for an <iframe> or printing. Frames can't send headers, so the

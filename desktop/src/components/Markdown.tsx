@@ -48,6 +48,6 @@ export default function Markdown({ text, onCite, className = "" }: { text: strin
     }
   };
 
-  // eslint-disable-next-line react/no-danger -- markdown-it with html:false escapes everything but its own markup
+  // Safe as HTML: markdown-it runs with html:false, so it escapes everything but its own markup.
   return <div className={`so-md ${className}`} onClick={(e) => void onClick(e)} dangerouslySetInnerHTML={{ __html: html }} />;
 }

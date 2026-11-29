@@ -1,36 +1,21 @@
 // The Learn tab: learning paths with checkable steps, a tutor chat that knows the path (and
 // your files), materials, and "Export skill" for Claude Code. core/learn.py does the work.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { forwardRef, type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { api, ApiError, desktop, errorText, runJob } from "../api";
 import Markdown from "../components/Markdown";
 import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
-import { type NavTarget, useApp } from "../context";
-import { isTyping, handleKeys } from "../util";
+import { type TabHandle, useApp } from "../context";
+import { isTyping, handleKeys, useListSelection, useLoad } from "../util";
+import type { LearnSummary as Summary, LearnTopic as Topic } from "../types";
 
-interface Summary {
-  name: string;
-  done: number;
-  total: number;
-  materials: number;
-}
 
-interface Topic extends Summary {
-  path: string;
-  text: string;
-  version: string;
-  chat: { role: "you" | "tutor"; text: string }[];
-  files: { name: string; path: string; abs: string; size: number }[];
-}
 
 const SUPPORTED = ["pdf", "pptx", "docx", "txt", "md", "markdown", "csv"];
 
-export default function LearnView({ request, active }: { request: (NavTarget & { n: number }) | null; active: boolean }) {
+function LearnView({ active }: { active: boolean }, ref: Ref<TabHandle>) {
   const toast = useToast();
   const { navigate } = useApp();
-  const [topics, setTopics] = useState<Summary[] | null>(null);
-  const [sel, setSel] = useState(0);
-  const [topic, setTopic] = useState<Topic | null>(null);
   const [question, setQuestion] = useState("");
   const [thinking, setThinking] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -39,39 +24,42 @@ export default function LearnView({ request, active }: { request: (NavTarget & {
   const chatEnd = useRef<HTMLDivElement>(null);
   const want = useRef<string | null>(null);
 
+  // The topic list loads each time the tab opens; loadTopics() reloads it after a change (and
+  // selects `want`, if set).
+  const fetchTopics = useCallback(() => api.get<Summary[]>("/learn/topics"), []);
+  const { data: topics, setData: setTopics, reload: reloadTopics } =
+    useLoad(active ? fetchTopics : null, (err) => toast(errorText(err), { kind: "error" }));
+  const { sel, setSel, next, prev, listRef: topicList } = useListSelection<HTMLUListElement>(topics?.length ?? 0);
   const loadTopics = useCallback(async () => {
-    const list = await api.get<Summary[]>("/learn/topics");
-    setTopics(list);
+    const list = (await reloadTopics()) ?? [];
     if (want.current) {
       const i = list.findIndex((t) => t.name === want.current);
       if (i >= 0) setSel(i);
       want.current = null;
     }
     return list;
-  }, []);
+  }, [reloadTopics, setSel]);
 
-  useEffect(() => {
-    if (active) void loadTopics();
-  }, [active, loadTopics]);
-
-  useEffect(() => {
-    if (request?.kind === "learn") {
-      want.current = request.name;
+  // Other tabs open a Learn topic here (App's navigate()).
+  useImperativeHandle(ref, () => ({
+    open(target) {
+      if (target.kind !== "learn") return;
+      want.current = target.name;
       void loadTopics();
-    }
-  }, [request, loadTopics]);
+    },
+  }), [loadTopics]);
 
+  // The selected topic (path, chat, materials).
   const name = topics?.[sel]?.name;
-  const loadTopic = useCallback(async () => {
-    if (!name) return setTopic(null);
-    try {
-      setTopic(await api.get<Topic>(`/learn/topics/${encodeURIComponent(name)}`));
-    } catch (err) {
-      toast(errorText(err), { kind: "error" });
-    }
-  }, [name, toast]);
-  useEffect(() => void loadTopic(), [loadTopic]);
-  useEffect(() => chatEnd.current?.scrollIntoView({ block: "end" }), [topic?.chat.length, thinking]);
+  const fetchTopic = useCallback(
+    () => (name ? api.get<Topic>(`/learn/topics/${encodeURIComponent(name)}`) : Promise.resolve(null)), [name]);
+  const topicLoad = useLoad(fetchTopic, (err) => toast(errorText(err), { kind: "error" }));
+  const topic = topicLoad.data;
+  const setTopic = topicLoad.setData;
+  const loadTopic = topicLoad.reload;
+  useEffect(() => {
+    chatEnd.current?.scrollIntoView({ block: "end" }); // (braces: it returns a Promise in newer Chromium)
+  }, [topic?.chat.length, thinking]);
 
   const url = (n: string) => `/learn/topics/${encodeURIComponent(n)}`;
 
@@ -149,8 +137,8 @@ export default function LearnView({ request, active }: { request: (NavTarget & {
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isTyping(e)) return;
     const map: Record<string, () => unknown> = {
-      ArrowDown: () => setSel((s) => Math.min(s + 1, (topics?.length ?? 1) - 1)),
-      ArrowUp: () => setSel((s) => Math.max(s - 1, 0)),
+      ArrowDown: next,
+      ArrowUp: prev,
       n: () => setCreating(true),
       o: actions.open,
       e: actions.exportSkill,
@@ -176,10 +164,10 @@ export default function LearnView({ request, active }: { request: (NavTarget & {
           />
         }
       >
-        <ul role="listbox" aria-label="Skills" tabIndex={0} data-autofocus className="h-full overflow-y-auto p-1.5 outline-none">
+        <ul ref={topicList} role="listbox" aria-label="Skills" tabIndex={0} data-autofocus className="h-full overflow-y-auto p-1.5 outline-none">
           {topics && topics.length === 0 && <Empty>No skills yet. Press n to build a learning path.</Empty>}
           {topics?.map((t, i) => (
-            <li key={t.name} role="option" aria-selected={i === sel} onClick={() => setSel(i)}
+            <li key={t.name} data-index={i} role="option" aria-selected={i === sel} onClick={() => setSel(i)}
               className={`rounded-md px-3 py-2 text-[0.9rem] ${rowCls(i === sel)}`}>
               <div className="font-medium">{t.name}</div>
               <div className="mt-1 h-1.5 overflow-hidden rounded bg-bg">
@@ -383,3 +371,5 @@ function NewSkillDialog({ onClose, onCreated }: { onClose(): void; onCreated(nam
     </Dialog>
   );
 }
+
+export default forwardRef(LearnView);

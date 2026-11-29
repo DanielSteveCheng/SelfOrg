@@ -1,26 +1,27 @@
 // Subscribed Google / Outlook calendars (read-only .ics feeds, core/calendar_sync.py).
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api, desktop, errorText, runJob } from "../api";
 import { useToast } from "../components/toast";
 import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls } from "../components/ui";
 import { EVENT_HEX } from "../theme";
+import { useListSelection, useLoad } from "../util";
 import UntimedDialog from "./UntimedDialog";
 import type { Feed } from "../types";
 
 export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; onChanged(): void }) {
   const toast = useToast();
-  const [feeds, setFeeds] = useState<Feed[]>([]);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [color, setColor] = useState("blue");
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<Feed | null>(null);
-  const [sel, setSel] = useState(0);
   const [untimed, setUntimed] = useState<Feed | null>(null); // classes with no set time, to ask about
   const urlRef = useRef<HTMLInputElement>(null);
 
-  const load = async () => setFeeds(await api.get<Feed[]>("/calendar/feeds"));
-  useEffect(() => void load(), []);
+  const fetchFeeds = useCallback(() => api.get<Feed[]>("/calendar/feeds"), []);
+  const { data: feedList, reload: load } = useLoad(fetchFeeds, (err) => toast(errorText(err), { kind: "error" }));
+  const feeds = feedList ?? [];
+  const { sel, setSel, next, prev, listRef: calendarList } = useListSelection<HTMLUListElement>(feeds.length);
 
   const sync = async () => {
     setBusy(true);
@@ -87,8 +88,8 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
         else if (k === "i") void importFile();
         else if (k === "s") void sync();
         else if ((k === "d" || k === "Delete") && feeds[sel]) setRemoving(feeds[sel]);
-        else if (k === "ArrowDown") setSel((s) => Math.min(s + 1, feeds.length - 1));
-        else if (k === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
+        else if (k === "ArrowDown") next();
+        else if (k === "ArrowUp") prev();
         else return;
         e.preventDefault();
       }}
@@ -117,10 +118,11 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
       {feeds.length === 0 ? (
         <Empty>No calendars yet. Add one with its secret iCal / .ics address below, or import (or drop) an .ics file.</Empty>
       ) : (
-        <ul tabIndex={0} role="listbox" aria-label="Calendars" className="mb-4 divide-y divide-line rounded-md border border-line outline-none focus:border-accent">
+        <ul ref={calendarList} tabIndex={0} role="listbox" aria-label="Calendars" className="mb-4 divide-y divide-line rounded-md border border-line outline-none focus:border-accent">
           {feeds.map((f, i) => (
             <li
               key={f.id}
+              data-index={i}
               role="option"
               aria-selected={i === sel}
               onClick={() => setSel(i)}

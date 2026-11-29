@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, initApi, windowControls } from "./api";
 import { Button } from "./components/ui";
-import { AppContext, type AppInfo, type NavTarget } from "./context";
+import { useToast } from "./components/toast";
+import { AppContext, type AppInfo, type Feature, featuresOff, type NavTarget, type TabHandle } from "./context";
 import FeedView from "./feed/FeedView";
 import GradesView from "./grades/GradesView";
 import LearnView from "./learn/LearnView";
@@ -12,7 +13,7 @@ import StudyView from "./study/StudyView";
 import { applyTheme, saveTheme, type Theme, themeFrom } from "./theme";
 import TodayView from "./today/TodayView";
 import type { Config } from "./types";
-import { isTyping, keyOf } from "./util";
+import { isTyping, keyOf, useLatest } from "./util";
 
 const TABS = [
   { id: "today", label: "Today" },
@@ -25,6 +26,7 @@ const TABS = [
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
+type Tab = (typeof TABS)[number];
 
 export default function App() {
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -33,9 +35,75 @@ export default function App() {
   const [tab, setTab] = useState<TabId>("today");
   const [settings, setSettings] = useState(false);
   const panes = useRef<Partial<Record<TabId, HTMLDivElement | null>>>({});
-  // Jump requests for each tab (n makes a repeated request to the same place still fire).
-  const [requests, setRequests] = useState<Partial<Record<TabId, NavTarget & { n: number }>>>({});
+  // Tabs that can be asked to open something (a note, a deck, a topic): see navigate().
+  const handles = useRef<Partial<Record<TabId, TabHandle | null>>>({});
+  const toast = useToast();
+  // Tabs turned off in Settings → General are hidden (their data stays). Today always shows.
+  const disabled = info?.config.disabled ?? "";
+  const tabs = useMemo(() => {
+    const off = featuresOff({ disabled } as AppInfo["config"]);
+    return TABS.filter((t) => t.id === "today" || !off.has(t.id as Feature));
+  }, [disabled]);
+  const tabsRef = useLatest(tabs);
 
+
+  const changeTheme = useCallback((patch: Partial<Theme>) => {
+    setTheme((t) => {
+      if (!t) return t;
+      const next = { ...t, ...patch };
+      applyTheme(next);
+      void saveTheme(next);
+      return next;
+    });
+  }, []);
+
+  // Switching tabs moves focus into the new pane right away (its [data-autofocus] element),
+  // so its keys work without an extra click.
+  const focusPane = useCallback((id: TabId) => {
+    requestAnimationFrame(() => {
+      const pane = panes.current[id];
+      (pane?.querySelector<HTMLElement>("[data-autofocus]") ?? pane)?.focus();
+    });
+  }, []);
+  const showTab = useCallback((id: TabId) => {
+    setTab(id);
+    setSettings(false); // picking a tab leaves Settings
+    focusPane(id);
+  }, [focusPane]);
+
+  // Jump to an item in the tab that owns it: show the tab, then ask it to open the item.
+  const navigateRef = useLatest((target: NavTarget) => {
+    const tabFor: Record<NavTarget["kind"], TabId> = { note: "notes", tag: "notes", study: "study", learn: "learn" };
+    const id = tabFor[target.kind];
+    if (!tabsRef.current.some((t) => t.id === id)) {
+      toast(`The ${TABS.find((t) => t.id === id)?.label} tab is turned off. Turn it on in Settings → General.`, { kind: "warning" });
+      return;
+    }
+    showTab(id);
+    handles.current[id]?.open(target);
+  });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "," && !document.querySelector("[role=dialog]")) {
+        e.preventDefault();
+        setSettings(true);
+        return;
+      }
+      if (isTyping(e) || document.querySelector("[role=dialog]")) return;
+      const k = keyOf(e);
+      const n = k ? Number(k) : NaN;
+      const visible = tabsRef.current;
+      if (n >= 1 && n <= visible.length) {
+        e.preventDefault();
+        showTab(visible[n - 1].id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showTab, tabsRef]);
+
+  // Start: connect to the engine, load settings and the theme, then show Today.
   useEffect(() => {
     (async () => {
       try {
@@ -55,61 +123,17 @@ export default function App() {
         setError(errorText(err));
       }
     })();
-  }, []);
+  }, [navigateRef]);
 
-  const changeTheme = useCallback((patch: Partial<Theme>) => {
-    setTheme((t) => {
-      if (!t) return t;
-      const next = { ...t, ...patch };
-      applyTheme(next);
-      void saveTheme(next);
-      return next;
-    });
-  }, []);
-
-  // Switching tabs moves focus into the new pane right away (its [data-autofocus] element),
-  // so its keys work without an extra click.
-  const showTab = useCallback((id: TabId) => {
-    setTab(id);
-    setSettings(false); // picking a tab leaves Settings
-    requestAnimationFrame(() => {
-      const pane = panes.current[id];
-      (pane?.querySelector<HTMLElement>("[data-autofocus]") ?? pane)?.focus();
-    });
-  }, []);
-
-  // Jump to an item in the tab that owns it (the TUI's app.navigate_to).
-  const navigateRef = useRef<(t: NavTarget) => void>(() => {});
-  navigateRef.current = (target: NavTarget) => {
-    const tabFor: Record<NavTarget["kind"], TabId> = { note: "notes", tag: "notes", study: "study", learn: "learn" };
-    const id = tabFor[target.kind];
-    setRequests((r) => ({ ...r, [id]: { ...target, n: (r[id]?.n ?? 0) + 1 } }));
-    showTab(id);
-  };
-
+  const ready = info !== null;
+  // Once the app is on screen, focus starts in Today (so its keys work right away).
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "," && !document.querySelector("[role=dialog]")) {
-        e.preventDefault();
-        setSettings(true);
-        return;
-      }
-      if (isTyping(e) || document.querySelector("[role=dialog]")) return;
-      const k = keyOf(e);
-      const n = k ? Number(k) : NaN;
-      if (n >= 1 && n <= TABS.length) {
-        e.preventDefault();
-        showTab(TABS[n - 1].id);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [showTab]);
-
-  const ready = info !== null; // (once, at start-up: not again when Settings changes the config)
-  useEffect(() => {
-    if (ready) showTab("today");
-  }, [ready, showTab]);
+    if (ready) focusPane("today");
+  }, [ready, focusPane]);
+  // A tab that was just turned off can't stay open.
+  if (ready && !tabs.some((t) => t.id === tab)) {
+    setTab("today");
+  }
 
   if (error) {
     return (
@@ -131,7 +155,7 @@ export default function App() {
         {/* The title bar too (the window has no frame): drag empty space to move the window. */}
         <nav className="so-titlebar flex h-11 shrink-0 items-center gap-1 bg-bg pl-3" aria-label="Tabs">
           <span className="mr-3 font-semibold tracking-wide">SelfOrg</span>
-          <TabBar tab={tab} onPick={showTab} />
+          <TabBar tabs={tabs} tab={tab} onPick={showTab} />
           <div className="ml-auto flex items-center gap-1">
             <span className="mr-2 max-w-80 truncate text-[0.75rem] text-muted" title={info.config.vault}>
               {info.config.vault}
@@ -156,7 +180,7 @@ export default function App() {
           <WindowButtons />
         </nav>
         <main className="min-h-0 flex-1">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <div
               key={t.id}
               ref={(el) => void (panes.current[t.id] = el)}
@@ -168,11 +192,11 @@ export default function App() {
               {t.id === "today" ? (
                 <TodayView active={tab === "today"} />
               ) : t.id === "notes" ? (
-                <NotesView request={requests.notes ?? null} />
+                <NotesView ref={(h) => void (handles.current.notes = h)} />
               ) : t.id === "study" ? (
-                <StudyView request={requests.study ?? null} active={tab === "study"} />
+                <StudyView ref={(h) => void (handles.current.study = h)} active={tab === "study"} />
               ) : t.id === "learn" ? (
-                <LearnView request={requests.learn ?? null} active={tab === "learn"} />
+                <LearnView ref={(h) => void (handles.current.learn = h)} active={tab === "learn"} />
               ) : t.id === "map" ? (
                 <MapView active={tab === "map"} />
               ) : t.id === "grades" ? (
@@ -201,12 +225,13 @@ export default function App() {
 
 /** Minimize, maximize / restore and close, drawn to match the app (the window has no frame). */
 function WindowButtons() {
-  const controls = windowControls();
+  const [controls] = useState(windowControls); // (read once: the bridge may hand back a new object each time)
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     if (!controls) return;
     void controls.state().then((s) => setMaximized(s.maximized));
-    return controls.onState((s) => setMaximized(s.maximized));
+    const id = controls.onState((s) => setMaximized(s.maximized));
+    return () => controls.offState(id);
   }, [controls]);
   if (!controls) return null; // in a plain browser
   const cls = "flex h-full w-12 items-center justify-center text-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
@@ -230,7 +255,7 @@ function WindowButtons() {
 }
 
 /** The tab buttons, with one highlight that slides (with a little overshoot) to the active tab. */
-function TabBar({ tab, onPick }: { tab: TabId; onPick(id: TabId): void }) {
+function TabBar({ tabs, tab, onPick }: { tabs: readonly Tab[]; tab: TabId; onPick(id: TabId): void }) {
   const bar = useRef<HTMLDivElement>(null);
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
   const [animate, setAnimate] = useState(false); // not on first paint (it would slide in from 0)
@@ -265,7 +290,7 @@ function TabBar({ tab, onPick }: { tab: TabId; onPick(id: TabId): void }) {
           }}
         />
       )}
-      {TABS.map((t, i) => (
+      {tabs.map((t, i) => (
         <button
           key={t.id}
           data-tab={t.id}

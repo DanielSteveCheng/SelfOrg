@@ -1,22 +1,27 @@
 // The day's task list (core/tasks.py through /tasks). Keys match the TUI's TaskPanel.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api, ApiError, desktop, errorText, runJob } from "../api";
 import { icons } from "../components/icons";
 import { useToast } from "../components/toast";
-import { Empty, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
-import { useApp } from "../context";
+import { Badge, Empty, inputCls, Panel, type ToolItem, Toolbar, rowCls } from "../components/ui";
+import { isOn, useApp } from "../context";
 import type { CanvasItem, Priority, SubItem, Task, TaskList } from "../types";
-import { daysBetween, fmtDay, isTyping, todayIso, useInterval, useOnFocus, handleKeys } from "../util";
+import { daysBetween, fmtDay, isTyping, todayIso, useInterval, useLatest, useListSelection, useLoad, useOnFocus, handleKeys } from "../util";
 import CanvasDialog from "./CanvasDialog";
 
 const PRIORITIES: Priority[] = ["high", "normal", "low"];
 
 export default function TaskPanel({ day, onChanged, active }: { day: string; onChanged: () => void; active: boolean }) {
   const toast = useToast();
-  const { navigate } = useApp();
-  const [list, setList] = useState<TaskList | null>(null);
-  const [sel, setSel] = useState(0);
+  const { navigate, config } = useApp();
+  const canvasOn = isOn(config, "canvas"); // Settings → General → Tabs and features
   const [editing, setEditing] = useState<number | null>(null);
+  // Another day: stop editing (adjusted during render, React's pattern for "reset when a prop changes").
+  const [shownDay, setShownDay] = useState(day);
+  if (shownDay !== day) {
+    setShownDay(day);
+    setEditing(null);
+  }
   const [draft, setDraft] = useState("");
   const [newText, setNewText] = useState("");
   const [canvasOpen, setCanvasOpen] = useState(false);
@@ -34,55 +39,43 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
   const [folded, setFolded] = useState<Record<string, boolean>>({}); // text -> open?
   const isOpen = (t: Task, i: number) => folded[t.text] ?? (i === sel || !(t.done || t.items.every((x) => x.done)));
   const toggleOpen = (t: Task, i: number) => setFolded((f) => ({ ...f, [t.text]: !isOpen(t, i) }));
-  const listRef = useRef<HTMLUListElement>(null);
   const addRef = useRef<HTMLInputElement>(null);
   const listVersion = useRef(0);
 
-  const load = useCallback(async () => {
-    try {
-      const data = await api.get<TaskList>(`/tasks/${day}`);
-      setList((old) => (old && old.day === data.day && old.version === data.version ? old : data));
-    } catch (err) {
-      toast(errorText(err), { kind: "error", title: "Couldn't load tasks" });
-    }
-  }, [day, toast]);
-
-  useEffect(() => {
-    setEditing(null);
-    void load();
-  }, [load]);
+  const fetchDay = useCallback(() => api.get<TaskList>(`/tasks/${day}`), [day]);
+  const { data: list, setData: setList, reload: load } =
+    useLoad(fetchDay, (err) => toast(errorText(err), { kind: "error", title: "Couldn't load tasks" }));
   useInterval(() => active && editing === null && void load(), 30_000);
   useOnFocus(() => editing === null && void load());
 
   const tasks = list?.tasks ?? [];
-  useEffect(() => setSel((s) => Math.max(0, Math.min(s, tasks.length - 1))), [tasks.length]);
+  const { sel, setSel, next, prev, listRef } = useListSelection<HTMLUListElement>(tasks.length);
 
   // The latest list, for callbacks created earlier (e.g. a toast's Undo) that would
   // otherwise send an old version and be refused as a conflict.
-  const latest = useRef(list);
-  latest.current = list;
+  const latestRef = useLatest(list);
 
   /** Save the whole list (the API replaces the day's file atomically). Saves run one at a time,
    * each with the version the previous one returned, so quick edits in a row (ticking, adding
    * checklist items) never collide with each other. */
   const saving = useRef<Promise<void>>(Promise.resolve());
   const save = (next: Task[], select?: number): Promise<void> => {
-    const list = latest.current;
+    const list = latestRef.current;
     if (!list) return Promise.resolve();
     const prev = list;
-    latest.current = { ...list, tasks: next }; // later edits build on this one
-    setList(latest.current);
+    latestRef.current = { ...list, tasks: next }; // later edits build on this one
+    setList(latestRef.current);
     if (select !== undefined) setSel(select);
     const mine = ++listVersion.current;
     const run = async () => {
       try {
-        const saved = await api.put<TaskList>(`/tasks/${day}`, { tasks: next, version: latest.current?.version ?? list.version });
-        if (mine === listVersion.current) latest.current = saved;
-        else if (latest.current) latest.current = { ...latest.current, version: saved.version };
-        setList(latest.current);
+        const saved = await api.put<TaskList>(`/tasks/${day}`, { tasks: next, version: latestRef.current?.version ?? list.version });
+        if (mine === listVersion.current) latestRef.current = saved;
+        else if (latestRef.current) latestRef.current = { ...latestRef.current, version: saved.version };
+        setList(latestRef.current);
         onChanged();
       } catch (err) {
-        latest.current = prev;
+        latestRef.current = prev;
         setList(prev);
         if (err instanceof ApiError && err.status === 409) {
           toast("This list changed somewhere else (a sync or another computer). Reloaded it, try again.", { kind: "warning" });
@@ -231,8 +224,8 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isTyping(e)) return;
     const map: Record<string, () => unknown> = {
-      ArrowDown: () => setSel((s) => Math.min(s + 1, tasks.length - 1)),
-      ArrowUp: () => setSel((s) => Math.max(s - 1, 0)),
+      ArrowDown: next,
+      ArrowUp: prev,
       Home: () => setSel(0),
       End: () => setSel(tasks.length - 1),
       space: () => actions.toggle(),
@@ -244,8 +237,7 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       p: () => actions.cyclePriority(),
       "shift+ArrowUp": () => actions.move(-1),
       "shift+ArrowDown": () => actions.move(1),
-      i: () => setCanvasOpen(true),
-      o: () => actions.openCanvas(),
+      ...(canvasOn ? { i: () => setCanvasOpen(true), o: () => actions.openCanvas() } : {}),
       l: () => actions.startItem(),
       ArrowRight: () => tasks[sel]?.items.length && !isOpen(tasks[sel], sel) && toggleOpen(tasks[sel], sel),
       ArrowLeft: () => tasks[sel]?.items.length && isOpen(tasks[sel], sel) && toggleOpen(tasks[sel], sel),
@@ -253,9 +245,6 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
     handleKeys(e, map);
   };
 
-  useEffect(() => {
-    listRef.current?.querySelector(`[data-index="${sel}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [sel]);
 
   const isToday = day === todayIso();
   const done = tasks.filter((t) => t.done).length;
@@ -282,7 +271,7 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
             [icons.down, () => actions.move(1), "Move down (shift+↓, or drag the task)", "Move down"],
             [icons.bullets, () => actions.startItem(), "Add a checklist item under the selected task, e.g. a packing list (l)", "Add checklist item"],
             null,
-            [icons.school, () => setCanvasOpen(true), "Canvas assignments and settings (i)", "Canvas"],
+            ...(canvasOn ? [[icons.school, () => setCanvasOpen(true), "Canvas assignments and settings (i)", "Canvas"] as ToolItem] : []),
             [icons.review, actions.weeklyReview, "Write this week's review note with Claude", "Weekly review"],
           ]}
         />
@@ -556,23 +545,20 @@ function TaskText({ task }: { task: Task }) {
     <div className="min-w-0 flex-1 text-[0.9rem] leading-snug">
       <span className={task.done ? "text-muted line-through" : ""}>{task.text}</span>
       <span className="ml-1.5 inline-flex flex-wrap gap-1 align-middle">
-        {task.priority === "high" && <Badge cls="bg-danger/15 text-danger">high</Badge>}
-        {task.priority === "low" && <Badge cls="bg-raised text-muted">low</Badge>}
+        {task.priority === "high" && <Badge className="py-px text-[0.7rem]" tone="bg-danger/15 text-danger">high</Badge>}
+        {task.priority === "low" && <Badge className="py-px text-[0.7rem]" tone="bg-raised text-muted">low</Badge>}
         {task.due && (
-          <Badge cls={overdue ? "bg-danger/15 text-danger" : soon ? "bg-warn/15 text-warn" : "bg-accent/15 text-accent"}>
+          <Badge className="py-px text-[0.7rem]" tone={overdue ? "bg-danger/15 text-danger" : soon ? "bg-warn/15 text-warn" : "bg-accent/15 text-accent"}>
             {dueLabel(task.due, task.done)}
           </Badge>
         )}
-        {task.source && <Badge cls="bg-warn/15 text-warn">◆ Canvas</Badge>}
+        {task.source && <Badge className="py-px text-[0.7rem]" tone="bg-warn/15 text-warn">◆ Canvas</Badge>}
         {task.items.length > 0 && (() => {
           const ticked = task.items.filter((x) => x.done).length;
-          return <Badge cls={ticked === task.items.length ? "bg-ok/15 text-ok" : "bg-raised text-muted"}>☑ {ticked}/{task.items.length}</Badge>;
+          return <Badge className="py-px text-[0.7rem]" tone={ticked === task.items.length ? "bg-ok/15 text-ok" : "bg-raised text-muted"}>☑ {ticked}/{task.items.length}</Badge>;
         })()}
       </span>
     </div>
   );
 }
 
-function Badge({ children, cls }: { children: React.ReactNode; cls: string }) {
-  return <span className={`rounded px-1.5 py-px text-[0.7rem] ${cls}`}>{children}</span>;
-}

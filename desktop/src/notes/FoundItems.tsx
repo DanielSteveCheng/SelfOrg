@@ -3,25 +3,11 @@
 // calendar event. Every control is a plain input or button, so Tab / Enter work as well as the mouse.
 import { useState } from "react";
 import { api, errorText } from "../api";
-import { Button, inputCls } from "../components/ui";
+import { Badge, Button, inputCls, Segmented } from "../components/ui";
 import { fmtDay, todayIso } from "../util";
+import type { Found, Existing } from "../types";
 
-export type Found = {
-  title: string;
-  kind: string; // assignment | exam | quiz | reading | office_hours | class_change | other
-  date: string; // "" when no day was said
-  start: string;
-  end: string;
-  location: string;
-  detail: string;
-  quote: string;
-  time: string; // "[12:34]"
-  target: "task" | "event"; // Claude's suggestion
-  matches: Existing[]; // similar things already scheduled: ask before adding
-};
 
-/** Something already on a to-do list, the calendar or Canvas. */
-export type Existing = { where: "task" | "event" | "canvas"; title: string; date: string; start: string };
 
 function describe(m: Existing): string {
   const when = m.date ? `${fmtDay(m.date)}${m.start ? ` ${m.start}` : ""}` : "";
@@ -99,7 +85,7 @@ function FoundCard({ row, set, onPlay }: { row: Row; set: (p: Partial<Row>) => v
       <div className="flex items-baseline gap-2">
         <span className="min-w-0 flex-1 text-[0.9rem]">
           Found <b>“{row.title}”</b>.{" "}
-          <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[0.75rem] text-accent">{KIND_LABEL[row.kind] ?? row.kind}</span>
+          <Badge>{KIND_LABEL[row.kind] ?? row.kind}</Badge>
           {!row.date && <span className="ml-1.5 text-[0.8rem] text-warn">no date said</span>}
         </span>
         {row.time && (
@@ -122,20 +108,10 @@ function FoundCard({ row, set, onPlay }: { row: Row; set: (p: Partial<Row>) => v
       <div className="grid grid-cols-[auto_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] items-end gap-2">
         <div className={labelCls}>
           Add as
-          <div role="radiogroup" aria-label="Add as" className="flex overflow-hidden rounded-md border border-line text-[0.85rem]">
-            {(["task", "event"] as const).map((t) => (
-              <button
-                key={t}
-                role="radio"
-                aria-checked={row.target === t}
-                onClick={() => set({ target: t })}
-                className={`px-2.5 py-1 ${row.target === t ? "bg-accent text-on-accent" : "text-fg hover:bg-raised"}`}
-                title={t === "task" ? "A task in today's list, due on the date" : "An event on the calendar"}
-              >
-                {t === "task" ? "Task" : "Event"}
-              </button>
-            ))}
-          </div>
+          <Segmented label="Add as" value={row.target} onChange={(t) => set({ target: t })} className="text-[0.85rem]" options={[
+            ["task", "Task", "A task in today's list, due on the date"],
+            ["event", "Event", "An event on the calendar"],
+          ]} />
         </div>
         <label className={labelCls}>
           {isTask ? "Due (optional)" : "Date"}

@@ -8,7 +8,7 @@ const PIECE = 10; // seconds per piece, roughly
 const SEARCH = 3; // look for the quietest spot in the last N seconds of a piece
 const WINDOW = RATE / 10; // 0.1 s energy windows
 
-export interface Piece {
+interface Piece {
   pcm: ArrayBuffer; // 16-bit little-endian PCM, 16 kHz mono
   offset: number; // seconds from the start of the recording
 }

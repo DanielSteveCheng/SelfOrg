@@ -2,7 +2,7 @@
 // Esc or a click elsewhere closes it.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-export type MenuItem = { label: ReactNode; run: () => void; hint?: string; disabled?: boolean } | null; // null = divider
+type MenuItem = { label: ReactNode; run: () => void; hint?: string; disabled?: boolean } | null; // null = divider
 
 export function Menu({ label, title, items, className = "" }: { label: ReactNode; title: string; items: MenuItem[]; className?: string }) {
   const [open, setOpen] = useState(false);

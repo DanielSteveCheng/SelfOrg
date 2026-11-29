@@ -7,44 +7,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, desktop, errorText, runJob, waitJob } from "../api";
 import { icons } from "../components/icons";
 import { useToast } from "../components/toast";
-import { Empty, Panel, PromptDialog, rowCls, Toolbar } from "../components/ui";
+import { Badge, Chip, Empty, Panel, PromptDialog, rowCls, Segmented, Toolbar } from "../components/ui";
+import { useApp } from "../context";
 import type { Job } from "../types";
 import { fmtDay, handleKeys, isTyping } from "../util";
+import type { FeedItem, FeedExplore as Explore, FeedConfig, FeedData } from "../types";
 
-export type FeedItem = {
-  id: string;
-  kind: "paper" | "news";
-  title: string;
-  url: string;
-  source: string; // the API it came from
-  venue: string;
-  authors: string[];
-  date: string;
-  abstract: string;
-  pdf: string;
-  doi: string;
-  arxiv: string;
-  cited_by: number | null;
-  query: string;
-  tags: string[];
-  summary: string;
-  summary_from: string; // "pdf" | "page" | "abstract"
-  found: string;
-  read: boolean;
-  explore: string;
-};
 
-type Explore = { id: string; topic: string; source_id: string; source_title: string; date: string; queries: string[] };
-type FeedConfig = { keywords: string[]; news: boolean; daily: boolean; news_sources: string[]; has_key: boolean };
-type FeedData = {
-  config: FeedConfig;
-  items: FeedItem[];
-  saved: FeedItem[]; // kept in the vault (synced)
-  explores: Explore[];
-  refreshed: string | null;
-  problems: string[];
-  refreshing: string | null;
-};
 
 type WebviewElement = HTMLElement & {
   executeJavaScript(code: string): Promise<unknown>;
@@ -57,21 +26,33 @@ const PAGE_TEXT = `(() => {
   return main ? main.innerText : "";
 })()`;
 
-const VIEW_KEY = "desktop.feed_view"; // "summary" | "full", remembered on this computer
+/** The text of the page in the viewer, once it has loaded (after Google News's redirect), or "". */
+async function readPage(web: { current: WebviewElement | null }, ready: { current: boolean }): Promise<string> {
+  const deadline = Date.now() + 25_000;
+  while (Date.now() < deadline) {
+    const wv = web.current;
+    if (wv && ready.current && !wv.isLoading() && !/news\.google\.com/.test(wv.getURL())) {
+      try {
+        return String((await wv.executeJavaScript(PAGE_TEXT)) ?? "");
+      } catch {
+        return "";
+      }
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return "";
+}
+
+const VIEW_KEY = "desktop.feed_view"; // "summary" | "full", in ~/.selforg/state.json (this computer)
 type Filter = { kind: "all" } | { kind: "saved" } | { kind: "tag"; tag: string } | { kind: "explore"; id: string };
 
 export default function FeedView({ active }: { active: boolean }) {
   const toast = useToast();
   const [data, setData] = useState<FeedData | null>(null);
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
-  const [sel, setSel] = useState<string | null>(null);
-  const [view, setView] = useState<"summary" | "full">(() => {
-    try {
-      return localStorage.getItem(VIEW_KEY) === "full" ? "full" : "summary";
-    } catch {
-      return "summary";
-    }
-  });
+  const [chosen, setSel] = useState<string | null>(null);
+  const { state } = useApp();
+  const [view, setView] = useState<"summary" | "full">(state[VIEW_KEY] === "full" ? "full" : "summary");
   const [busy, setBusy] = useState<"" | "refresh" | "explore" | "keyword" | "summary">("");
   const [adding, setAdding] = useState(false);
   const list = useRef<HTMLUListElement>(null);
@@ -111,12 +92,9 @@ export default function FeedView({ active }: { active: boolean }) {
     if (filter.kind === "explore") return all.filter((i) => i.explore === filter.id);
     return all.filter((i) => !i.explore);
   }, [data, filter]);
-  const current = items.find((i) => i.id === sel) ?? null;
-
-  // Keep a selection inside the filtered list.
-  useEffect(() => {
-    if (items.length && !items.some((i) => i.id === sel)) setSel(items[0].id);
-  }, [items, sel]);
+  // The article you picked, or the first one when it isn't in this list (another tag, or gone).
+  const current = items.find((i) => i.id === chosen) ?? items[0] ?? null;
+  const sel = current?.id ?? null;
 
   const select = (item: FeedItem) => {
     setSel(item.id);
@@ -134,11 +112,7 @@ export default function FeedView({ active }: { active: boolean }) {
 
   const setViewMode = (v: "summary" | "full") => {
     setView(v);
-    try {
-      localStorage.setItem(VIEW_KEY, v);
-    } catch {
-      /* private window */
-    }
+    void api.put(`/state/${VIEW_KEY}`, { value: v }).catch(() => {}); // (just a preference: never worth an error)
   };
 
   const refresh = async () => {
@@ -228,21 +202,7 @@ export default function FeedView({ active }: { active: boolean }) {
     webReady.current = false;
     el?.addEventListener("dom-ready", () => void (webReady.current = true));
   }, []);
-  const pageText = async (): Promise<string> => {
-    const deadline = Date.now() + 25_000;
-    while (Date.now() < deadline) {
-      const wv = web.current;
-      if (wv && webReady.current && !wv.isLoading() && !/news\.google\.com/.test(wv.getURL())) {
-        try {
-          return String((await wv.executeJavaScript(PAGE_TEXT)) ?? "");
-        } catch {
-          return "";
-        }
-      }
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    return "";
-  };
+  const pageText = () => readPage(web, webReady);
 
   /** Claude summarizes the open article from its full text: the open-access PDF (read by the
    * engine), else the page as the viewer shows it. */
@@ -289,15 +249,10 @@ export default function FeedView({ active }: { active: boolean }) {
         title={current ? (current.kind === "news" ? "News article" : "Research paper") : "Article"}
         right={current && (
           <>
-            <div role="radiogroup" aria-label="Show" className="mr-1 flex overflow-hidden rounded-md border border-line text-[0.8rem]">
-              {(["summary", "full"] as const).map((v) => (
-                <button key={v} role="radio" aria-checked={view === v} onClick={() => setViewMode(v)}
-                  title={v === "full" ? "The article or PDF itself (f)" : "Details, the abstract and Claude's summary (f)"}
-                  className={`px-2.5 py-1 ${view === v ? "bg-accent text-on-accent" : "hover:bg-raised"}`}>
-                  {v === "full" ? "Full text" : "Overview"}
-                </button>
-              ))}
-            </div>
+            <Segmented label="Show" value={view} onChange={setViewMode} className="mr-1 text-[0.8rem]" options={[
+              ["summary", "Overview", "Details, the abstract and Claude's summary (f)"],
+              ["full", "Full text", "The article or PDF itself (f)"],
+            ]} />
             <Toolbar items={[
               [<>{icons.summary} {busy === "summary" ? "Reading…" : "Summarize"}</>, () => void summarize(),
                 current.pdf ? "Claude reads the full paper (open-access PDF) and summarizes it (s)"
@@ -383,7 +338,7 @@ export default function FeedView({ active }: { active: boolean }) {
               className={`cursor-pointer rounded-lg border border-line px-3 py-2.5 ${rowCls(it.id === sel)}`}>
               <div className="mb-1 flex flex-wrap items-center gap-1">
                 {(it.explore ? [exploreOf(it.explore)?.topic ?? "related"] : it.tags).map((t) => (
-                  <span key={t} className="rounded bg-accent/15 px-1.5 py-0.5 text-[0.7rem] text-accent">{t}</span>
+                  <Badge key={t} className="py-0.5 text-[0.7rem]">{t}</Badge>
                 ))}
                 <span className="ml-auto text-[0.7rem] text-muted">{it.kind === "news" ? "News" : "Paper"}</span>
               </div>
@@ -412,25 +367,6 @@ export default function FeedView({ active }: { active: boolean }) {
 function meta(it: FeedItem): string {
   const who = it.authors.length ? `${it.authors.slice(0, 2).join(", ")}${it.authors.length > 2 ? " et al." : ""}` : "";
   return [it.venue, it.date ? fmtDay(it.date, { month: "short", day: "numeric", year: "numeric" }) : "", who].filter(Boolean).join(" · ");
-}
-
-function Chip({ children, on, onClick, title, onRemove, removeLabel, explore }: {
-  children: React.ReactNode; on: boolean; onClick: () => void; title: string;
-  onRemove?: () => void; removeLabel?: string; explore?: boolean;
-}) {
-  return (
-    <span className={`group inline-flex items-center rounded-full border text-[0.8rem] ${on ? "border-accent bg-accent text-on-accent"
-      : explore ? "border-dashed border-accent/60 hover:bg-raised" : "border-line hover:bg-raised"}`}>
-      <button className="inline-flex items-center gap-1 py-0.5 pl-2.5 pr-1.5" aria-pressed={on} onClick={onClick} title={title}>
-        {children}
-      </button>
-      {onRemove && (
-        <button className="mr-1 rounded-full p-0.5 opacity-50 hover:opacity-100" onClick={onRemove} title={removeLabel} aria-label={removeLabel}>
-          {icons.close}
-        </button>
-      )}
-    </span>
-  );
 }
 
 const FROM: Record<string, string> = { pdf: "the full paper (PDF)", page: "the page", abstract: "the abstract only" };
@@ -496,7 +432,7 @@ function ArticleSummary({ item, explore, onFull }: { item: FeedItem; explore?: E
     <article className="min-h-0 flex-1 overflow-auto px-5 pt-1 pb-5">
       <div className="mb-2 flex flex-wrap gap-1">
         {(explore ? [explore.topic] : item.tags).map((t) => (
-          <span key={t} className="rounded bg-accent/15 px-1.5 py-0.5 text-[0.75rem] text-accent">{t}</span>
+          <Badge key={t}>{t}</Badge>
         ))}
       </div>
       <h1 className="text-[1.45rem] leading-tight font-semibold">{item.title}</h1>

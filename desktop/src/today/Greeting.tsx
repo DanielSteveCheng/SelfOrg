@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, blobUrl, desktop, errorText } from "../api";
 import { useApp } from "../context";
 import type { Weather } from "../types";
-import { useInterval } from "../util";
+import { useInterval, useLoad } from "../util";
 import WeatherAnimation from "./WeatherAnimation";
 
 // (start hour, greeting, subtitle): the latest entry whose start <= hour wins (same as the TUI).
@@ -17,47 +17,44 @@ const PERIODS: [number, string, string][] = [
 
 const RADAR_EVERY = 10 * 60_000;
 
+/** A request's answer, or its error message (the card shows either). */
+async function getOrError<T>(request: Promise<T>): Promise<{ value: T | null; error: string }> {
+  try {
+    return { value: await request, error: "" };
+  } catch (err) {
+    return { value: null, error: errorText(err) };
+  }
+}
+
 export default function Greeting({ showRadar, active }: { showRadar: boolean; active: boolean }) {
   const { config } = useApp();
   const [now, setNow] = useState(new Date());
-  const [weather, setWeather] = useState<Weather | null>(null);
-  const [weatherError, setWeatherError] = useState("");
-  const [radar, setRadar] = useState<{ url: string; time: string } | null>(null);
-  const [radarError, setRadarError] = useState("");
-
   useInterval(() => setNow(new Date()), 30_000);
 
-  const loadWeather = useCallback(async (refresh = false) => {
-    try {
-      setWeather(await api.get<Weather>(`/weather${refresh ? "?refresh=true" : ""}`));
-      setWeatherError("");
-    } catch (err) {
-      setWeatherError(errorText(err));
-    }
-  }, []);
+  // Weather: the URL names the location and units it's for, so changing them in Settings is a new
+  // request (the engine ignores `for`; it reads both from the settings itself).
+  const weatherUrl = `/weather?for=${encodeURIComponent(`${config.weather_location}|${config.temperature_unit}`)}`;
+  const fetchWeather = useCallback(() => getOrError(api.get<Weather>(weatherUrl)), [weatherUrl]);
+  const { data: weatherLoad, setData: setWeatherLoad } = useLoad(fetchWeather);
+  const weather = weatherLoad?.value ?? null;
+  const weatherError = weatherLoad?.error ?? "";
+  const refreshWeather = async () => {
+    const r = await getOrError(api.get<Weather>(`${weatherUrl}&refresh=true`));
+    setWeatherLoad((old) => (r.value ? r : { value: old?.value ?? null, error: r.error })); // keep the last good weather
+  };
+  useInterval(() => active && void refreshWeather(), config.weather_refresh_minutes * 60_000);
 
-  // (again when Settings changes the location or units)
-  useEffect(() => void loadWeather(), [loadWeather, config.weather_location, config.temperature_unit]);
-  useInterval(() => active && void loadWeather(true), config.weather_refresh_minutes * 60_000);
-
+  // Radar around the weather's location, while it's shown.
   const lat = weather?.lat, lon = weather?.lon;
-  const loadRadar = useCallback(async () => {
-    if (lat == null || lon == null) return;
-    try {
-      const { url, headers } = await blobUrl(`/weather/radar.png?lat=${lat}&lon=${lon}&size=512`);
-      setRadar((old) => {
-        if (old) URL.revokeObjectURL(old.url);
-        return { url, time: headers.get("X-Radar-Time") ?? "" };
-      });
-      setRadarError("");
-    } catch (err) {
-      setRadarError(errorText(err));
-    }
-  }, [lat, lon]);
-
-  useEffect(() => {
-    if (showRadar) void loadRadar();
-  }, [showRadar, loadRadar]);
+  const fetchRadar = useCallback(() => getOrError(
+    blobUrl(`/weather/radar.png?lat=${lat}&lon=${lon}&size=512`).then(({ url, headers }) => ({ url, time: headers.get("X-Radar-Time") ?? "" }))),
+  [lat, lon]);
+  const { data: radarLoad, reload: loadRadar } = useLoad(showRadar && lat != null && lon != null ? fetchRadar : null);
+  const radar = radarLoad?.value ?? null;
+  const radarError = radarLoad?.error ?? "";
+  useEffect(() => () => {
+    if (radar) URL.revokeObjectURL(radar.url); // free each image once it's replaced
+  }, [radar]);
   useInterval(() => active && showRadar && void loadRadar(), RADAR_EVERY);
 
   const period = [...PERIODS].reverse().find((p) => now.getHours() >= p[0])!;
@@ -78,7 +75,7 @@ export default function Greeting({ showRadar, active }: { showRadar: boolean; ac
       </div>
 
       <button
-        onClick={() => void loadWeather(true)}
+        onClick={() => void refreshWeather()}
         title="Refresh the weather"
         className="flex w-72 shrink-0 items-center gap-3 rounded-panel border border-line bg-panel px-4 py-3 text-left hover:border-accent"
       >

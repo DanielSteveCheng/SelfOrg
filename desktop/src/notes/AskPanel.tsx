@@ -42,7 +42,7 @@ type Scope = { follow: true } | { follow: false; folders: string[] };
 
 export const ASK_SCOPE_KEY = "desktop.ask_scope"; // the default: "note" (its folder) or "all"
 
-export const scopeLabel = (folders: string[]) =>
+const scopeLabel = (folders: string[]) =>
   folders.length === 0 ? "All notes" : folders.length === 1 ? folders[0] : `${folders[0]} + ${folders.length - 1} more`;
 
 export default function AskPanel({ mode, noteFolder, onMode, onOpenSource }: {
@@ -64,7 +64,9 @@ export default function AskPanel({ mode, noteFolder, onMode, onOpenSource }: {
 
   const folders = scope.follow ? (noteFolder ? [noteFolder] : []) : scope.folders;
 
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [turns]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" }); // (braces: it returns a Promise in newer Chromium)
+  }, [turns]);
   useEffect(() => {
     if (mode !== "closed") requestAnimationFrame(() => input.current?.focus());
   }, [mode]);

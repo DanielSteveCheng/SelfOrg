@@ -3,7 +3,7 @@
 // so they only apply while focus is inside that panel.
 import { useCallback, useRef, useState } from "react";
 import { api } from "../api";
-import { Toolbar } from "../components/ui";
+import { Segmented, Toolbar } from "../components/ui";
 import { useApp } from "../context";
 import type { CalendarMode } from "../types";
 import { addDays, addMonths, handleKeys, isTyping, todayIso, useInterval } from "../util";
@@ -21,7 +21,6 @@ export default function TodayView({ active }: { active: boolean }) {
     MODES.includes(state.calendar_view as CalendarMode) ? (state.calendar_view as CalendarMode) : "month",
   );
   const [showRadar, setShowRadar] = useState(state.show_radar !== false);
-  const [version, setVersion] = useState(0); // bumped when tasks change, so the calendar shows new due dates
   const calendar = useRef<CalendarHandle>(null);
   const today = useRef(todayIso());
 
@@ -82,21 +81,8 @@ export default function TodayView({ active }: { active: boolean }) {
           ["›", () => step(1), `Next ${unit}  ·  keys: ] next day, } next month`],
         ]}
       />
-      <div role="radiogroup" aria-label="Calendar view" title="Day / week / month (v)" className="flex rounded-md border border-line p-0.5">
-        {MODES.map((m) => (
-          <button
-            key={m}
-            role="radio"
-            aria-checked={mode === m}
-            onClick={() => changeMode(m)}
-            className={`rounded px-2.5 py-0.5 text-[0.85rem] capitalize ${
-              mode === m ? "bg-accent text-on-accent" : "text-muted hover:text-fg"
-            }`}
-          >
-            {m}
-          </button>
-        ))}
-      </div>
+      <Segmented label="Calendar view" title="Day / week / month (v)" inset className="text-[0.85rem] capitalize"
+        value={mode} onChange={changeMode} options={MODES.map((m) => [m, m] as const)} />
       <Toolbar
         items={[
           ["＋ Event", actions.newEvent, "New event on the selected day (c)"],
@@ -111,14 +97,13 @@ export default function TodayView({ active }: { active: boolean }) {
       <Greeting showRadar={showRadar} active={active} />
       <div className="grid min-h-0 grid-cols-[minmax(300px,27rem)_minmax(0,1fr)] gap-3">
         <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,auto)] gap-3">
-          <TaskPanel day={day} onChanged={() => setVersion((v) => v + 1)} active={active} />
+          <TaskPanel day={day} onChanged={() => calendar.current?.refetch()} active={active} /* new due dates on the calendar */ />
           <StocksPanel active={active} />
         </div>
         <CalendarPanel
           ref={calendar}
           day={day}
           mode={mode}
-          version={version}
           nav={nav}
           onDay={setDay}
           onMode={changeMode}

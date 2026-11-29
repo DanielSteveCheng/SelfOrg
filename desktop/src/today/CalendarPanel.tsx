@@ -20,6 +20,7 @@ const VIEW: Record<CalendarMode, string> = { day: "timeGridDay", week: "timeGrid
 
 export interface CalendarHandle {
   newEvent(): void;
+  refetch(): void; // tasks changed: due dates and the day dots may have too
 }
 
 type Open =
@@ -32,7 +33,6 @@ type Open =
 interface Props {
   day: string;
   mode: CalendarMode;
-  version: number;
   nav: ReactNode;
   onDay(day: string): void;
   onMode(mode: CalendarMode): void;
@@ -55,7 +55,7 @@ function toInput(e: CalEvent, id: string): EventInput {
 }
 
 const CalendarPanel = forwardRef<CalendarHandle, Props>(function CalendarPanel(
-  { day, mode, version, nav, onDay, onMode, active },
+  { day, mode, nav, onDay, onMode, active },
   ref,
 ) {
   const toast = useToast();
@@ -65,7 +65,6 @@ const CalendarPanel = forwardRef<CalendarHandle, Props>(function CalendarPanel(
   const [title, setTitle] = useState("");
   const [open, setOpen] = useState<Open>(null);
 
-  useImperativeHandle(ref, () => ({ newEvent: () => setOpen({ type: "edit", defaults: { day } }) }), [day]);
 
   // Day and week views open just before the first timed event, or at 8:00 (like the TUI).
   // Only once per visible range, so the 60-second refresh never jumps the scroll.
@@ -123,6 +122,7 @@ const CalendarPanel = forwardRef<CalendarHandle, Props>(function CalendarPanel(
     cal.current?.getApi().refetchEvents();
     void loadCounts();
   }, [loadCounts]);
+  useImperativeHandle(ref, () => ({ newEvent: () => setOpen({ type: "edit", defaults: { day } }), refetch }), [day, refetch]);
 
   // FullCalendar measures its box once. The header above (weather, radar) finishes loading
   // later and changes the space left, so re-measure whenever the box changes size.
@@ -149,9 +149,6 @@ const CalendarPanel = forwardRef<CalendarHandle, Props>(function CalendarPanel(
     else c.gotoDate(day);
   }, [day, mode]);
 
-  useEffect(() => {
-    if (version) refetch();
-  }, [version, refetch]);
   useInterval(() => active && refetch(), 60_000); // background syncs (calendars, Canvas) land here
   useOnFocus(refetch);
 

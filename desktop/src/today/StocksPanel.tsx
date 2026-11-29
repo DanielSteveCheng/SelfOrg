@@ -1,47 +1,39 @@
 // Stock watchlist (<vault>/_watchlist.md) with quotes from core/stocks.py.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { api, desktop, errorText } from "../api";
 import { useToast } from "../components/toast";
 import { icons } from "../components/icons";
 import { ChoiceDialog, Empty, inputCls, Panel, Toolbar, rowCls } from "../components/ui";
 import { useApp } from "../context";
 import type { Quote } from "../types";
-import { isTyping, useInterval, handleKeys } from "../util";
+import { isTyping, useInterval, useListSelection, useLoad, handleKeys } from "../util";
 import { importPositions } from "./importPositions";
 
 export default function StocksPanel({ active }: { active: boolean }) {
   const toast = useToast();
   const { config } = useApp();
-  const [quotes, setQuotes] = useState<Quote[] | null>(null);
-  const [symbols, setSymbols] = useState<string[]>([]);
-  const [sel, setSel] = useState(0);
   const [adding, setAdding] = useState(false);
   const [newSym, setNewSym] = useState("");
   const [loading, setLoading] = useState(false);
-  const [updated, setUpdated] = useState<Date | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  const listRef = useRef<HTMLUListElement>(null);
 
+  // One quote per watchlist symbol, in order (so the watchlist is the quotes' symbols).
+  const fetchQuotes = useCallback(async () => ({ quotes: await api.get<Quote[]>("/stocks/quotes"), at: new Date() }), []);
+  const { data, reload } = useLoad(fetchQuotes, (err) => toast(errorText(err), { kind: "error", title: "Stocks" }));
+  const quotes = data?.quotes ?? null;
+  const updated = data?.at ?? null;
+  const symbols = useMemo(() => quotes?.map((q) => q.symbol) ?? [], [quotes]);
+  const { sel, setSel, next, prev, listRef } = useListSelection<HTMLUListElement>(symbols.length);
   const refresh = useCallback(async () => {
     setLoading(true);
-    try {
-      const q = await api.get<Quote[]>("/stocks/quotes"); // one per watchlist symbol, in order
-      setSymbols(q.map((x) => x.symbol));
-      setQuotes(q);
-      setUpdated(new Date());
-    } catch (err) {
-      toast(errorText(err), { kind: "error", title: "Stocks" });
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
-
-  useEffect(() => void refresh(), [refresh]);
+    await reload();
+    setLoading(false);
+  }, [reload]);
   useInterval(() => active && void refresh(), config.stock_refresh_seconds * 1000);
 
   const saveList = async (next: string[]) => {
     try {
-      setSymbols(await api.put<string[]>("/stocks/watchlist", { symbols: next }));
+      await api.put<string[]>("/stocks/watchlist", { symbols: next });
       await refresh();
     } catch (err) {
       toast(errorText(err), { kind: "error" });
@@ -73,8 +65,8 @@ export default function StocksPanel({ active }: { active: boolean }) {
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isTyping(e)) return;
     const map: Record<string, () => void> = {
-      ArrowDown: () => setSel((s) => Math.min(s + 1, symbols.length - 1)),
-      ArrowUp: () => setSel((s) => Math.max(s - 1, 0)),
+      ArrowDown: next,
+      ArrowUp: prev,
       n: actions.add,
       "+": actions.add,
       d: actions.remove,
@@ -144,6 +136,7 @@ export default function StocksPanel({ active }: { active: boolean }) {
         {(quotes ?? []).map((q, i) => (
           <li
             key={q.symbol}
+            data-index={i}
             role="option"
             aria-selected={i === sel}
             onClick={() => setSel(i)}
