@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from html import unescape
 from pathlib import Path
 
-from selforg.core import local
+from selforg.core import keychain, local
 from selforg.core.files import atomic_write_json, read_json
 
 VAULT_FILE = Path("_feed") / "feed.json"
@@ -83,13 +83,20 @@ def clean_sources(sites) -> list[str]:
     return out
 
 
+KEY_SECRET = "openalex-key"  # in the OS keychain (core/keychain.py)
+
+
 def load_key(path: Path | None = None) -> str:
-    raw = read_json(path or local.path(SETTINGS_FILE))
-    return str(raw.get("openalex_key") or "") if isinstance(raw, dict) else ""
+    path = path or local.path(SETTINGS_FILE)
+    raw = read_json(path)
+    if isinstance(raw, dict) and raw.get("openalex_key"):  # saved before the keychain: move it there
+        keychain.put(KEY_SECRET, str(raw["openalex_key"]))
+        atomic_write_json(path, {})
+    return keychain.get(KEY_SECRET)
 
 
 def save_key(key: str, path: Path | None = None) -> None:
-    atomic_write_json(path or local.path(SETTINGS_FILE), {"openalex_key": key.strip()})
+    keychain.put(KEY_SECRET, key.strip())
 
 
 # ---- articles ----------------------------------------------------------------------

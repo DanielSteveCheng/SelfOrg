@@ -235,14 +235,16 @@ class ExportBody(BaseModel):
 
 
 @router.get("/notes/export/formats")
-def export_formats() -> dict:
-    return {"formats": export.FORMATS, "default_folder": str(export.default_folder())}
+def export_formats(ctx: Context = Depends(get_ctx)) -> dict:
+    folder = export.default_folder()
+    ctx.grants.add(folder.resolve())  # (the engine's own suggestion: no need to pick it)
+    return {"formats": export.FORMATS, "default_folder": str(folder)}
 
 
 @router.post("/notes/export")
 def export_note(body: ExportBody, ctx: Context = Depends(get_ctx)) -> dict:
     note = ctx.path(body.path, text=True)
-    dest = export.export_note(note, body.format, Path(body.folder) if body.folder else None)
+    dest = export.export_note(note, body.format, ctx.granted(body.folder) if body.folder else None)
     return {"file": str(dest)}
 
 

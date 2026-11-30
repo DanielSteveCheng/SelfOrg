@@ -3,6 +3,8 @@ syllabus import."""
 
 from __future__ import annotations
 
+import secrets
+
 from dataclasses import asdict, fields
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
 from selforg.api.convert import iso
-from selforg.config import Config, ConfigError, config_path, update_config
+from selforg.config import Config, ConfigError, choose_vault, config_path, update_config, vault_choices
 from selforg.core import claude, state, syllabus, weekly
 
 router = APIRouter(tags=["system"])
@@ -20,6 +22,50 @@ router = APIRouter(tags=["system"])
 @router.get("/health")
 def health(ctx: Context = Depends(get_ctx)) -> dict:
     return {"ok": True, "vault": str(ctx.root), "claude": claude.available()}
+
+
+class Grants(BaseModel):
+    paths: list[str]
+
+
+@router.post("/grants")
+def add_grants(body: Grants, request: Request, ctx: Context = Depends(get_ctx)) -> dict:
+    """The desktop app's main process approves files and folders you picked or dropped (with its own
+    secret, which the page doesn't have). See Context.granted."""
+    given = request.headers.get("X-SelfOrg-Grant", "")
+    if ctx.grant_secret is None or not secrets.compare_digest(given, ctx.grant_secret):
+        raise HTTPException(403, "Only the app itself can approve files")
+    for p in body.paths:
+        ctx.grants.add(Path(p).expanduser().resolve())
+    return {"ok": True}
+
+
+@router.get("/setup")
+def setup(ctx: Context = Depends(get_ctx)) -> dict:
+    """First start on this computer: where should the vault go? (`chosen` = already decided.)"""
+    return {"chosen": ctx.vault_chosen, "suggested": str(ctx.root),
+            "choices": [] if ctx.vault_chosen else vault_choices()}
+
+
+class VaultChoice(BaseModel):
+    path: str
+
+
+@router.post("/setup/vault")
+def set_vault(body: VaultChoice, ctx: Context = Depends(get_ctx)) -> dict:
+    """Use this folder as the vault on this computer (once; later, edit config.toml). A suggested
+    folder or one you picked. The app then restarts the engine on it."""
+    if ctx.vault_chosen:
+        raise HTTPException(400, "The vault folder is already set. To move it, change `vault` in config.toml.")
+    suggested = {c["path"] for c in vault_choices()}
+    folder = Path(body.path).expanduser().resolve() if body.path in suggested else ctx.granted(body.path)
+    if folder.exists() and not folder.is_dir():
+        raise HTTPException(400, "That isn't a folder")
+    try:
+        cfg = choose_vault(folder, ctx.config_path or config_path())
+    except OSError as err:
+        raise HTTPException(400, f"Couldn't use that folder: {err.strerror or err}") from None
+    return {"vault": str(cfg.vault)}
 
 
 @router.post("/shutdown")
@@ -126,7 +172,7 @@ def _plan_json(plan: syllabus.Plan) -> dict:
 @router.post("/syllabus/read")
 def read_syllabus(body: SyllabusFile, ctx: Context = Depends(get_ctx)) -> dict:
     """Job result: the plan (checkable items). Then POST /syllabus/apply with this job's id."""
-    file = Path(body.file)
+    file = ctx.granted(body.file)
     if not file.is_file():
         raise HTTPException(400, f"{body.file} isn't a file")
 

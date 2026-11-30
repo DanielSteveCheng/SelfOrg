@@ -2,7 +2,7 @@
 import { useCallback, useRef, useState } from "react";
 import { api, desktop, errorText, runJob } from "../api";
 import { useToast } from "../components/toast";
-import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls } from "../components/ui";
+import { Button, ChoiceDialog, Dialog, Empty, Field, inputCls, PromptDialog } from "../components/ui";
 import { EVENT_HEX } from "../theme";
 import { useListSelection, useLoad } from "../util";
 import UntimedDialog from "./UntimedDialog";
@@ -16,6 +16,7 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<Feed | null>(null);
   const [untimed, setUntimed] = useState<Feed | null>(null); // classes with no set time, to ask about
+  const [addressFor, setAddressFor] = useState<Feed | null>(null); // a calendar whose address isn't on this computer
   const urlRef = useRef<HTMLInputElement>(null);
 
   const fetchFeeds = useCallback(() => api.get<Feed[]>("/calendar/feeds"), []);
@@ -87,6 +88,7 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
         if (k === "n") urlRef.current?.focus();
         else if (k === "i") void importFile();
         else if (k === "s") void sync();
+        else if (k === "a" && feeds[sel] && !feeds[sel].file) setAddressFor(feeds[sel]);
         else if ((k === "d" || k === "Delete") && feeds[sel]) setRemoving(feeds[sel]);
         else if (k === "ArrowDown") next();
         else if (k === "ArrowUp") prev();
@@ -111,7 +113,7 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
         onDrop={(e) => {
           e.preventDefault();
           const file = [...e.dataTransfer.files].find((f) => f.name.toLowerCase().endsWith(".ics"));
-          if (file) void importFile(desktop.pathForFile(file));
+          if (file) void desktop.pathForFile(file).then((p) => importFile(p));
           else toast("Drop an .ics calendar file.", { kind: "warning" });
         }}
       >
@@ -136,12 +138,17 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
               />
               <span className="h-3 w-3 rounded-full" style={{ background: EVENT_HEX[f.color] }} />
               <span className="flex-1 truncate font-medium">{f.name}</span>
-              <span className="text-muted">
-                {f.file ? `from file · ${f.events} events` : f.synced ? `${f.events} events · ${new Date(f.synced).toLocaleString()}` : "not synced yet"}
+              <span className={f.needs_url ? "text-warn" : "text-muted"}>
+                {f.file ? `from file · ${f.events} events` : f.needs_url ? "address needed on this computer" : f.synced ? `${f.events} events · ${new Date(f.synced).toLocaleString()}` : "not synced yet"}
               </span>
               {f.untimed?.length > 0 && (
                 <Button variant="ghost" onClick={() => setUntimed(f)} title="Classes in this file with no meeting time (not on the calendar)">
                   {f.untimed.length} without times…
+                </Button>
+              )}
+              {f.needs_url && (
+                <Button variant="ghost" onClick={() => setAddressFor(f)} title="Paste this calendar's secret address (a). It's kept in this computer's keychain, not in the vault.">
+                  Paste address…
                 </Button>
               )}
               {f.file && (
@@ -183,6 +190,24 @@ export default function FeedsDialog({ onClose, onChanged }: { onClose(): void; o
       </form>
       {untimed && (
         <UntimedDialog calendar={untimed.name} classes={untimed.untimed} onClose={() => setUntimed(null)} onAdded={onChanged} />
+      )}
+      {addressFor && (
+        <PromptDialog
+          title={`Address for “${addressFor.name}”`}
+          label="Secret iCal address"
+          hint="Kept in this computer's keychain: calendar addresses aren't synced with the vault, since anyone with one can read the calendar."
+          okLabel="Save and sync"
+          onOk={async (value) => {
+            try {
+              await api.put(`/calendar/feeds/${addressFor.id}/url`, { url: value });
+            } catch (err) {
+              return errorText(err);
+            }
+            await load();
+            void sync();
+          }}
+          onClose={() => setAddressFor(null)}
+        />
       )}
       {removing && (
         <ChoiceDialog

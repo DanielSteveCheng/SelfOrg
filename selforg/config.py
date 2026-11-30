@@ -77,11 +77,15 @@ def _toml_value(value) -> str:
     return '"' + str(value).replace("\\", "/").replace('"', '\\"') + '"'
 
 
-def write_config(cfg: Config, path: Path | None = None) -> None:
+def write_config(cfg: Config, path: Path | None = None, vault_unset: bool = False) -> None:
     path = path or config_path()
     lines = ["# SelfOrg settings for this computer"]
     for f in fields(Config):
         line = f"{f.name} = {_toml_value(getattr(cfg, f.name))}"
+        if f.name == "vault" and vault_unset:  # a new computer: the app asks where (choose_vault)
+            line = 'vault = ""  # chosen when the app first starts'
+            lines.append(line)
+            continue
         if comment := _COMMENTS.get(f.name):
             line += f"  # {comment}"
         lines.append(line)
@@ -93,7 +97,7 @@ def load_config(path: Path | None = None) -> Config:
     path = path or config_path()
     if not path.exists():
         cfg = Config(vault=_default_vault())
-        write_config(cfg, path)
+        write_config(cfg, path, vault_unset=True)
     else:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
         defaults = Config(vault=_default_vault())
@@ -114,6 +118,61 @@ def load_config(path: Path | None = None) -> Config:
     if env := os.environ.get("SELFORG_VAULT"):
         cfg.vault = Path(env).expanduser()
     return cfg
+
+
+# ---- the vault folder: chosen once per computer, when the app first starts -----------------
+
+def vault_chosen(path: Path | None = None) -> bool:
+    """Whether config.toml names a vault folder (a new config has `vault = ""` until you pick one)."""
+    path = path or config_path()
+    try:
+        return bool(str(tomllib.loads(path.read_text(encoding="utf-8")).get("vault", "")).strip())
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+
+
+def choose_vault(folder: Path, path: Path | None = None) -> Config:
+    """Set the vault folder (creating it if needed). The engine must restart to use it."""
+    path = path or config_path()
+    folder.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        load_config(path)
+    _set_lines(path, {"vault": folder})
+    return load_config(path)
+
+
+VAULT_NAME = "SelfOrg Vault"
+
+
+def vault_choices() -> list[dict]:
+    """Folders for the first-start question, with the sync services found on this computer first.
+    Any folder works; one that a sync service copies to your other computers keeps them in step."""
+    test_home = os.environ.get("SELFORG_USER_DIR")  # UI tests: a temporary user folder
+    home = Path(test_home or Path.home())
+    found: list[tuple[str, Path]] = []
+    for env in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        if value := os.environ.get(env):
+            found.append(("OneDrive", Path(value)))
+    found += [("OneDrive", home / "OneDrive"), ("Dropbox", home / "Dropbox"),
+              ("Google Drive", home / "My Drive"), ("Google Drive", home / "Google Drive"),
+              ("iCloud Drive", home / "iCloudDrive"),
+              ("iCloud Drive", home / "Library" / "Mobile Documents" / "com~apple~CloudDocs"),
+              ("Syncthing", home / "Sync")]
+    if os.name == "nt" and not test_home:  # Google Drive for desktop shows up as a drive letter (G: by default)
+        found += [("Google Drive", Path(f"{letter}:/My Drive")) for letter in "GHIJ"]
+    out, seen = [], set()
+    for label, base in found + [("This computer only", home / "Documents")]:
+        try:
+            ok = base.is_dir()
+        except OSError:
+            ok = False
+        key = str(base).casefold()
+        if ok and key not in seen:
+            seen.add(key)
+            vault = base / VAULT_NAME
+            out.append({"label": label, "path": str(vault), "exists": vault.is_dir(),
+                        "synced": label != "This computer only"})
+    return out
 
 
 # ---- changing settings from the app's Settings page ------------------------------------
@@ -165,9 +224,15 @@ def check_value(key: str, value):
 def update_config(changes: dict, path: Path | None = None) -> Config:
     path = path or config_path()
     """Change some settings in config.toml (written atomically) and return the new config."""
+    clean = {key: check_value(key, value) for key, value in changes.items()}
+    _set_lines(path, clean)
+    return load_config(path)
+
+
+def _set_lines(path: Path, clean: dict) -> None:
+    """Rewrite just these `key = value` lines (comments and everything else stay)."""
     from selforg.core.files import atomic_write
 
-    clean = {key: check_value(key, value) for key, value in changes.items()}
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else ["# SelfOrg settings for this computer"]
     for key, value in clean.items():
         new = f"{key} = {_toml_value(value)}"
@@ -181,4 +246,3 @@ def update_config(changes: dict, path: Path | None = None) -> Config:
             lines.insert(at, new + (f"  # {_COMMENTS[key]}" if key in _COMMENTS else ""))
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, "\n".join(lines) + "\n")
-    return load_config(path)

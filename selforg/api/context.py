@@ -28,6 +28,20 @@ class Context:
     cache: dict = field(default_factory=dict)  # short-lived caches (weather), keyed by name
     lock: threading.Lock = field(default_factory=threading.Lock)
     config_path: Path | None = None  # config.toml, for the Settings page (None = settings can't be saved)
+    # File grants: the desktop app's main process (not the page) approves each file or folder you pick or
+    # drop, using this second secret. Routes that read or write outside the vault only accept approved
+    # paths, so even a page that went wrong can't point the engine at other files. None = no desktop app
+    # (the engine run on its own, or tests): no grants needed.
+    grant_secret: str | None = None
+    grants: set[Path] = field(default_factory=set)
+    vault_chosen: bool = True  # False on a new computer until you pick the vault folder (POST /setup/vault)
+
+    def granted(self, path: str | Path) -> Path:
+        """`path` (outside the vault) if you picked or dropped it in the app; else 403."""
+        resolved = Path(path).expanduser().resolve()
+        if self.grant_secret is None or resolved in self.grants or self.vault.root in (resolved, *resolved.parents):
+            return resolved
+        raise HTTPException(403, "That file wasn't chosen in SelfOrg. Pick it again with Browse… or drop it on the window.")
 
     @property
     def root(self) -> Path:

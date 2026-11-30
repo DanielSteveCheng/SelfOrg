@@ -231,7 +231,8 @@ function LearnView({ active }: { active: boolean }, ref: Ref<TabHandle>) {
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              void addFiles([...e.dataTransfer.files].map((f) => desktop.pathForFile(f)).filter(Boolean));
+              const dropped = [...e.dataTransfer.files];
+              void Promise.all(dropped.map((f) => desktop.pathForFile(f))).then((paths) => addFiles(paths.filter(Boolean)));
             }}
             className="min-h-16 px-2 pb-2"
           >
@@ -357,7 +358,8 @@ function NewSkillDialog({ onClose, onCreated }: { onClose(): void; onCreated(nam
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
-            setFiles((f) => [...f, ...[...e.dataTransfer.files].map((x) => desktop.pathForFile(x)).filter(Boolean)]);
+            const dropped = [...e.dataTransfer.files];
+            void Promise.all(dropped.map((x) => desktop.pathForFile(x))).then((paths) => setFiles((f) => [...f, ...paths.filter(Boolean)]));
           }}
           className="rounded-md border border-dashed border-line p-2 text-[0.85rem]"
         >

@@ -1,7 +1,7 @@
 // Electron main process: starts the Python API (selforg/api), opens the window, and stops
 // the API on quit. The renderer gets the API address and token through preload.cjs.
 
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, session } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
@@ -18,6 +18,19 @@ if (process.env.SELFORG_FAKE_MEDIA) {
 }
 const REPO = path.resolve(__dirname, "..", "..");
 const TOKEN = randomBytes(24).toString("base64url");
+// A second secret only this process and the engine know (the page never sees it): it approves the files
+// and folders you pick or drop, the only paths outside the vault the engine will open (Context.granted).
+const GRANT = randomBytes(24).toString("base64url");
+
+async function grant(paths) {
+  const list = paths.filter((p) => typeof p === "string" && p);
+  if (!api || !list.length) return;
+  await fetch(api.base + "/grants", {
+    method: "POST",
+    headers: { "X-SelfOrg-Token": TOKEN, "X-SelfOrg-Grant": GRANT, "Content-Type": "application/json" },
+    body: JSON.stringify({ paths: list }),
+  });
+}
 
 let api = null; // { proc, base }
 let win = null;
@@ -40,7 +53,7 @@ function startApi() {
     args.push(...(process.env.SELFORG_API_ARGS || "").split(" ").filter(Boolean));
     const proc = spawn(pythonPath(), args, {
       cwd: REPO,
-      env: { ...process.env, SELFORG_API_TOKEN: TOKEN, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
+      env: { ...process.env, SELFORG_API_TOKEN: TOKEN, SELFORG_GRANT_SECRET: GRANT, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -64,7 +77,7 @@ function startApi() {
     proc.on("exit", (code) => {
       clearTimeout(timer);
       if (!api) reject(new Error(`The SelfOrg engine exited (code ${code}).\n${errText}`));
-      else if (!app.isQuitting) dialog.showErrorBox("SelfOrg engine stopped", `Exit code ${code}.\n\n${errText}`);
+      else if (!app.isQuitting && api?.proc === proc) dialog.showErrorBox("SelfOrg engine stopped", `Exit code ${code}.\n\n${errText}`);
     });
   });
 }
@@ -75,6 +88,23 @@ function stopApi() {
   // Ask it to stop cleanly (it stops running Claude jobs); kill it if it hasn't after 3 s.
   fetch(base + "/shutdown", { method: "POST", headers: { "X-SelfOrg-Token": TOKEN } }).catch(() => {});
   setTimeout(() => { if (proc.exitCode === null) proc.kill(); }, 3000).unref();
+  return proc;
+}
+
+// After the first-start vault choice (POST /setup/vault): start a new engine on that folder, then reload the page.
+let restarting = false;
+async function restartApi() {
+  if (restarting || !api) return;
+  restarting = true;
+  try {
+    const proc = stopApi();
+    api = null;
+    if (proc.exitCode === null) await new Promise((resolve) => proc.once("exit", resolve));
+    await startApi();
+    win?.webContents.reload();
+  } finally {
+    restarting = false;
+  }
 }
 
 function argValue(name) {
@@ -129,7 +159,14 @@ function createWindow() {
       if (/^https?:/.test(url)) shell.openExternal(url); // pop-ups go to the normal browser
       return { action: "deny" };
     });
+    // It stays on web pages: no file:, javascript:, custom app links… (links open in the page itself).
+    const webOnly = (event, url) => { if (!/^https?:\/\//.test(url)) event.preventDefault(); };
+    contents.on("will-navigate", webOnly);
+    contents.on("will-redirect", webOnly);
   });
+  // A page in the Feed viewer can't download files onto this computer (open it in the browser for that).
+  const feedSession = session.fromPartition("feed");
+  if (!feedSession.listenerCount("will-download")) feedSession.on("will-download", (event) => event.preventDefault());
   allowMicrophoneOnly(win.webContents.session);
   // Tell the page when the window is maximized, so the button shows "restore".
   const sendState = () => win.webContents.send("window-state", { maximized: win.isMaximized() });
@@ -162,6 +199,7 @@ ipcMain.handle("window-toggle-maximize", (e) => {
 ipcMain.handle("window-close", (e) => sender(e)?.close());
 ipcMain.handle("window-state", (e) => ({ maximized: sender(e)?.isMaximized() ?? false }));
 ipcMain.handle("api-info", () => ({ base: api.base, token: TOKEN, dev: DEV }));
+ipcMain.handle("restart-engine", () => restartApi());
 ipcMain.handle("open-external", (_e, url) => {
   if (typeof url === "string" && /^https?:\/\//.test(url)) return shell.openExternal(url);
 });
@@ -214,14 +252,23 @@ ipcMain.handle("pick-folder", async (_e, defaultPath) => {
     properties: ["openDirectory", "createDirectory"],
     defaultPath: typeof defaultPath === "string" ? defaultPath : undefined,
   });
-  return result.canceled ? null : result.filePaths[0];
+  if (result.canceled) return null;
+  await grant(result.filePaths);
+  return result.filePaths[0];
 });
 ipcMain.handle("pick-files", async (_e, options) => {
   const result = await dialog.showOpenDialog(win, {
     properties: ["openFile", ...(options?.multiple ? ["multiSelections"] : [])],
     filters: options?.filters,
   });
-  return result.canceled ? [] : result.filePaths;
+  if (result.canceled) return [];
+  await grant(result.filePaths);
+  return result.filePaths;
+});
+// A file dropped on the window: the preload found its path with webUtils (only real dropped files
+// have one, so the page can't name an arbitrary path here).
+ipcMain.handle("grant-dropped", async (_e, filePath) => {
+  if (typeof filePath === "string" && filePath) await grant([filePath]);
 });
 
 app.whenReady().then(async () => {

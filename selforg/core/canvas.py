@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
-from selforg.core import local, net
+from selforg.core import keychain, local, net
 from selforg.core.files import atomic_write_json, read_json
 from selforg.core.tasks import Task, TaskStore
 
@@ -62,16 +62,22 @@ class Settings:
         return bool(self.url and self.token)
 
 
+TOKEN_SECRET = "canvas-token"  # in the OS keychain (core/keychain.py); canvas.json keeps only the address
+
+
 def load_settings(path: Path | None = None) -> Settings:
     path = path or local.path(SETTINGS_FILE)
     raw = read_json(path, {})
-    if not isinstance(raw, dict):
-        return Settings()
-    return Settings(str(raw.get("url", "")), str(raw.get("token", "")))
+    raw = raw if isinstance(raw, dict) else {}
+    if raw.get("token"):  # saved before the keychain: move it there, and out of the file
+        keychain.put(TOKEN_SECRET, str(raw["token"]))
+        atomic_write_json(path, {"url": str(raw.get("url", ""))})
+    return Settings(str(raw.get("url", "")), keychain.get(TOKEN_SECRET))
 
 
 def save_settings(settings: Settings, path: Path | None = None) -> None:
-    atomic_write_json(path or local.path(SETTINGS_FILE), asdict(settings))
+    keychain.put(TOKEN_SECRET, settings.token)
+    atomic_write_json(path or local.path(SETTINGS_FILE), {"url": settings.url})
 
 
 def normalize_url(url: str) -> str:

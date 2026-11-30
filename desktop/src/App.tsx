@@ -9,10 +9,11 @@ import LearnView from "./learn/LearnView";
 import MapView from "./map/MapView";
 import NotesView from "./notes/NotesView";
 import SettingsView from "./settings/SettingsView";
+import SetupView from "./SetupView";
 import StudyView from "./study/StudyView";
 import { applyTheme, saveTheme, type Theme, themeFrom } from "./theme";
 import TodayView from "./today/TodayView";
-import type { Config } from "./types";
+import type { Config, Setup } from "./types";
 import { isTyping, keyOf, useLatest } from "./util";
 
 const TABS = [
@@ -31,6 +32,7 @@ type Tab = (typeof TABS)[number];
 export default function App() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [error, setError] = useState("");
+  const [setup, setSetup] = useState<Setup | null>(null); // first start: choose the vault folder
   const [theme, setTheme] = useState<Theme | null>(null);
   const [tab, setTab] = useState<TabId>("today");
   const [settings, setSettings] = useState(false);
@@ -108,6 +110,12 @@ export default function App() {
     (async () => {
       try {
         await initApi();
+        const first = await api.get<Setup>("/setup");
+        if (!first.chosen) {
+          applyTheme(themeFrom({}));
+          setSetup(first); // a new computer: ask where the vault goes before anything else
+          return;
+        }
         const [config, state] = await Promise.all([api.get<Config>("/config"), api.get<Record<string, unknown>>("/state")]);
         const t = themeFrom(state);
         applyTheme(t);
@@ -145,6 +153,7 @@ export default function App() {
       </div>
     );
   }
+  if (setup) return <SetupView setup={setup} />;
   if (!info || !theme) {
     return <div className="flex h-full items-center justify-center text-muted">Starting SelfOrg…</div>;
   }

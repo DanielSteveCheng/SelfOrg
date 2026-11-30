@@ -55,7 +55,7 @@ export interface CalEvent {
 export interface Feed {
   id: string;
   name: string;
-  url: string;
+  needs_url: boolean; // a subscription whose secret address isn't in this computer's keychain yet
   color: string;
   enabled: boolean;
   synced: string | null;
@@ -339,4 +339,11 @@ export interface NoteFile {
   text: string;
   version: string;
   abs: string;
+}
+
+/** GET /setup: on a new computer, where the vault folder should go (SetupView). */
+export interface Setup {
+  chosen: boolean;
+  suggested: string;
+  choices: { label: string; path: string; exists: boolean; synced: boolean }[];
 }

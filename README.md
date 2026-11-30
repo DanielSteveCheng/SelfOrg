@@ -4,12 +4,14 @@ A desktop app for running your school day: tasks and a calendar, an Obsidian-sty
 vault, Claude-made study guides, flashcards and cheat sheets, learning paths with a tutor,
 lecture recording with live transcripts, and a grade tracker that reads Canvas.
 
-- **Your data is plain files.** Everything lives as Markdown and JSON in a **vault** folder. Put it
-  in OneDrive and the same tasks and notes show up on every computer. You can open it in Obsidian too.
+- **Your data is plain files.** Everything lives as Markdown and JSON in a **vault** folder that you
+  choose. Put it in any synced folder (OneDrive, Dropbox, Google Drive, iCloud Drive, or the free
+  Syncthing) and the same tasks and notes show up on every computer. You can open it in Obsidian too.
 - **Claude features use your Claude subscription.** They run [Claude Code](https://claude.com/claude-code)
   in the background (`claude -p`), so there's no separate API bill.
 - **How it's built:** an Electron + React window over a local Python engine (`selforg/`). The engine
-  listens only on your own computer.
+  listens only on your own computer. No account, no server, no telemetry: see [PRIVACY.md](PRIVACY.md)
+  for exactly what leaves your computer, and when.
 
 > **Status:** in active development. Next: a one-click Windows installer with automatic
 > updates ([plan](docs/packaging-plan.md)), then an iPhone version ([plan](docs/mobile-plan.md)).
@@ -36,7 +38,10 @@ npm install
 npm run build
 ```
 
-**Run it:** `npm start` in `desktop/`. While working on the code, use `npm run dev` instead (live
+**Run it:** `npm start` in `desktop/`. The first time, SelfOrg asks **where to keep your vault**: it
+lists the sync folders it finds on this computer (OneDrive, Dropbox, Google Drive, iCloud Drive,
+Syncthing's `Sync` folder) plus Documents (this computer only), or **Choose another folder…** (`o`).
+Pick one with the arrow keys and `Enter`, or double-click it. While working on the code, use `npm run dev` instead (live
 reload, F12 dev tools, and dev-only tools such as previewing every weather animation). Add
 `-- --vault D:\TestVault` to either one to try a different vault.
 
@@ -47,15 +52,18 @@ cheat sheets, guides and Learn skills. `selforg --remove-sample-data` removes ex
 
 Your data is in the vault, not the app folder. So on the laptop:
 1. Install as above.
-2. Make sure OneDrive is signed in to the same account and has synced the `SelfOrg Vault` folder.
-3. Open SelfOrg → **⚙ Settings → General → This computer** and check the vault folder. The default,
-   `OneDrive\SelfOrg Vault`, is usually right. To change it, edit `vault` in the settings file and restart.
+2. Make sure your sync service (OneDrive, Dropbox, Google Drive, iCloud Drive or Syncthing) has synced the
+   vault folder to this computer.
+3. Start SelfOrg and pick that folder when it asks (it's marked **existing vault** when it's in a sync folder
+   it found; otherwise **Choose another folder…**). To change it later, edit `vault` in the settings file
+   (**⚙ Settings → General → This computer**) and restart.
 4. Log in to Claude Code there (`claude` once), and in Settings → **Study & Learn** click **Install / update skills**.
-5. Paste your Canvas token again (Settings → Today → **Canvas settings…**). It's stored per computer.
+5. Paste your Canvas token again (Settings → Today → **Canvas settings…**), and each subscribed calendar's
+   secret link (**Calendars…** → **Paste address…**). Secrets are stored per computer, never in the vault.
 
 | Synced through the vault | Per computer (`~/.selforg/`) |
 |---|---|
-| Notes, tasks, calendar events and subscriptions, Canvas items, grades, watchlist, study material and **review progress**, Learn paths and chats, recordings, your weather animations | `config.toml` (vault path, name, weather, units, notifications, Claude model, tabs turned off), `state.json` (theme, calendar view, radar, Ask's default, Feed view), `canvas.json` (Canvas address and token), `feed.json` (OpenAlex key) and `feed_items.json` (articles the Feed found) |
+| Notes, tasks, calendar events and subscriptions, Canvas items, grades, watchlist, study material and **review progress**, Learn paths and chats, recordings, your weather animations | `config.toml` (vault path, name, weather, units, notifications, Claude model, tabs turned off), `state.json` (theme, calendar view, radar, Ask's default, Feed view), `canvas.json` (Canvas address) and `feed_items.json` (articles the Feed found). The Canvas token, the OpenAlex key and your calendars' secret links are in Windows Credential Manager, not in a file. |
 
 ---
 
@@ -129,7 +137,10 @@ link, pick a name and color.
   details) → copy the **ICS** link.
 
 They sync on start-up and every 30 minutes (**Sync now** for right away), with repeats and time zones
-handled. Keep the links private: anyone with one can read that calendar.
+handled. Keep the links private: anyone with one can read that calendar. That's why SelfOrg keeps
+them in Windows Credential Manager on this computer, not in the vault: your list of calendars syncs,
+but on another computer each one shows **address needed on this computer** until you click
+**Paste address…** (or press `a`) and paste its link once.
 
 **Class schedule files (.ics).** Many student systems (PeopleSoft and others) export your schedule
 as an `.ics` file. In **Calendars…** click **Import .ics file…** (or press `i`, or drop the file on the
@@ -150,7 +161,7 @@ SelfOrg reads your Canvas To Do list and turns it into tasks. It only reads; not
 - Anything due in the next 7 days (or overdue) is added to today's list once, marked **◆ Canvas**.
   Missing work gets high priority. It's ticked automatically once you submit it.
 - The calendar shows every Canvas item on its due date: orange to do, red missing, green done.
-- Syncs on start-up and every 30 minutes. The token stays on this computer (`~/.selforg/canvas.json`).
+- Syncs on start-up and every 30 minutes. The token stays on this computer, in Windows Credential Manager.
 
 #### Weather, radar and stocks
 
@@ -319,7 +330,9 @@ Research papers and news about your keywords. The article is on the left; the li
   which keyword each one fits and drops off-topic results.
 - **Overview / Full text** (`f`): the details and abstract, or the article or PDF itself, inside the app.
 - **Summarize** (`s`): Claude reads the whole thing (an open-access paper's PDF, or the page as the
-  viewer shows it) and writes a short summary: key points, method, limits.
+  viewer shows it) and writes a short summary: key points, method, limits. The summary comes only from
+  that text, so a misleading page makes a misleading summary: check what matters in the article itself.
+  (Claude can't act on anything a page says: it runs with no tools.)
 - **Explore related** (`x`): Claude reads the article and plans searches for related work (plus Semantic
   Scholar's own "papers like this"); the results get their own dashed tag. This is the
   `research-explorer` skill, which Claude Code can use too.
@@ -359,7 +372,7 @@ the tasks due today (8:00), and the weekly review (Sunday evening). On Windows t
 SelfOrg Vault/
   _tasks/2026-11-10.md      one file per day (indented checkboxes = a task's checklist)
   _calendar/2026-11.md      one-off events, one file per month; recurring.md for repeats
-  _calendar/feeds.json      your calendar subscriptions (+ _imported/, files/)
+  _calendar/feeds.json      your calendar subscriptions, without their secret links (+ _imported/, files/)
   _canvas/                  the last Canvas download and linked grades (never the token)
   _grades.json              classes, categories, scores and terms
   _feed/                    Feed keywords and news sites (feed.json) and saved articles (saved.json)
@@ -385,10 +398,17 @@ Everything is plain text, so you can read and edit it in any editor or in Obsidi
 Calendar lines are `- date | time | title | location | options`, e.g.
 `- 2026-11-03 | 14:00-15:30 | CS201 lecture | Room 204 | repeat:weekly until:2026-12-15 color:blue`.
 
-**On several computers:** point each at the same OneDrive folder (the default). Avoid editing the same
-note or the same day's tasks on two computers at the same moment; OneDrive would make a conflict copy
-(`… -DESKTOP-XXXX.md`). The vault is many small files, never a database, because sync services handle
-that safely.
+**On several computers:** point each at the same synced folder. Any service that syncs a folder works:
+- **OneDrive, Dropbox, Google Drive (for desktop), iCloud Drive:** put the vault inside their folder.
+- **No cloud account? [Syncthing](https://syncthing.net)** (free, open source) syncs a folder directly
+  between your own computers, with nothing stored on anyone's server. Install it on each computer, share
+  the vault folder between them (Syncthing's default folder is `Sync` in your user folder, which SelfOrg
+  lists), and keep both computers on now and then so they catch up.
+- **One computer only:** any folder, e.g. Documents. Back it up like any other folder.
+
+Avoid editing the same note or the same day's tasks on two computers at the same moment: the sync service
+would keep both as a conflict copy (`… -DESKTOP-XXXX.md` or `.sync-conflict-…`). The vault is many small
+files, never a shared database, because every sync service handles that safely.
 
 ---
 
@@ -477,11 +497,11 @@ cd desktop; npm run typecheck; npm test   # lint, then the UI tests (Playwright,
 | `npm run dev` opens no window | A terminal set `ELECTRON_RUN_AS_NODE=1` (VS Code does). Run `$env:ELECTRON_RUN_AS_NODE=$null` first. |
 | Claude features say Claude Code wasn't found | Install Claude Code, run `claude` once to log in, restart SelfOrg. |
 | A Claude job failed | The message says why (not logged in, usage limit). Try again later or with a smaller note. |
-| Deleted something by accident | Notes → **Trash** → **Restore**. If you emptied it: the Windows Recycle Bin, then OneDrive's recycle bin. |
+| Deleted something by accident | Notes → **Trash** → **Restore**. If you emptied it: the Windows Recycle Bin, then your sync service's deleted files (OneDrive, Dropbox…). |
 | A calendar shows ⚠ | "HTTP 404": the secret link was reset, so copy it again. "Didn't return a calendar": you copied the web page link, not the iCal / ICS one. |
 | Canvas: token rejected / 403 | Make a new token. If your school blocks tokens, add Canvas's **Calendar Feed** link under Calendars instead (due dates only). |
 | No notifications | Settings → General → Notifications on, and Windows notifications allowed for "Windows PowerShell". SelfOrg must be running. |
 | Weather shows the wrong city | Settings → Today → Location. |
 | Recording: no microphone | Windows Settings → Privacy & security → Microphone → allow desktop apps. |
-| Tasks missing on another computer | Wait for OneDrive to finish syncing; check both computers use the same vault (Settings → General). |
+| Tasks missing on another computer | Wait for your sync service to finish; check both computers use the same vault (Settings → General). |
 | My animation isn't used | The name must match a condition exactly (e.g. `rain.gif`) and be directly in `_animations`. |

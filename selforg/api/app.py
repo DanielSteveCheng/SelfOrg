@@ -44,9 +44,15 @@ ALLOWED_ORIGINS = r"^(null|app://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$"
 
 
 def create_app(config: Config, token: str | None = None, *, background: bool = False,
-               config_path: Path | None = None) -> FastAPI:
-    config.vault.mkdir(parents=True, exist_ok=True)
-    ctx = Context(config, vault.Vault(config.vault), token or secrets.token_urlsafe(24), config_path=config_path)
+               config_path: Path | None = None, grant_secret: str | None = None,
+               vault_chosen: bool = True) -> FastAPI:
+    """vault_chosen=False: a new computer. The app asks where the vault goes (GET /setup) before using it,
+    so nothing is created or synced until then."""
+    if vault_chosen:
+        config.vault.mkdir(parents=True, exist_ok=True)
+    background = background and vault_chosen
+    ctx = Context(config, vault.Vault(config.vault), token or secrets.token_urlsafe(24), config_path=config_path,
+                  grant_secret=grant_secret, vault_chosen=vault_chosen)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

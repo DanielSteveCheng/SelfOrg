@@ -1,9 +1,11 @@
 """Read-only sync of Google Calendar / Outlook calendars into the SelfOrg calendar.
 
-Both services give each calendar a private "secret iCal address" (an .ics link).
-You add those links once; they're stored in the vault so every computer has them:
+Both services give each calendar a private "secret iCal address" (an .ics link). Anyone with that
+link can read the whole calendar, so it's a secret: it's kept in this computer's keychain
+(core/keychain.py, `calendar-url:<id>`), never in the vault. The list of calendars syncs with the
+vault; on another computer you paste each address once ("address needed on this computer"):
 
-    <vault>/_calendar/feeds.json              [{"id", "name", "url", "color", "enabled", "file"}]
+    <vault>/_calendar/feeds.json              [{"id", "name", "url": "", "color", "enabled", "file"}]
     <vault>/_calendar/_imported/<id>.md       expanded events (same line format as your own)
     <vault>/_calendar/files/<id>.ics          an .ics *file* you imported (e.g. a class schedule
                                               downloaded from the school's student system)
@@ -28,7 +30,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-from selforg.core import net, state
+from selforg.core import keychain, net, state
 from selforg.core.events import DEFAULT_COLOR, EVENT_COLORS, Event
 from selforg.core.files import atomic_write, atomic_write_bytes, atomic_write_json, read_json
 
@@ -53,7 +55,7 @@ MAX_ICS_BYTES = 20 * 1024 * 1024
 class Feed:
     id: str
     name: str
-    url: str  # "" for an imported file
+    url: str  # from this computer's keychain; "" for an imported file or one not set up here yet
     color: str = "blue"
     enabled: bool = True
     file: str = ""  # an imported .ics, relative to the vault (e.g. "_calendar/files/x.ics")
@@ -61,22 +63,49 @@ class Feed:
 
 # ---- the list of subscribed calendars ---------------------------------------------
 
+def _secret(feed_id: str) -> str:
+    return f"calendar-url:{feed_id}"
+
+
 def load_feeds(vault_root: Path) -> list[Feed]:
     path = vault_root / FEEDS_FILE
     raw = read_json(path, [])
-    feeds = []
+    feeds, moved = [], False
     for item in raw if isinstance(raw, list) else []:
         try:
-            feeds.append(Feed(str(item["id"]), str(item["name"]), str(item["url"]),
-                              item.get("color", "blue") if item.get("color") in EVENT_COLORS else "blue",
-                              bool(item.get("enabled", True)), str(item.get("file", ""))))
+            feed = Feed(str(item["id"]), str(item["name"]), "",
+                        item.get("color", "blue") if item.get("color") in EVENT_COLORS else "blue",
+                        bool(item.get("enabled", True)), str(item.get("file", "")))
         except (KeyError, TypeError):
             continue
+        if not feed.file:
+            if old := str(item.get("url") or ""):  # saved before the keychain: move it there, out of the vault
+                keychain.put(_secret(feed.id), old)
+                moved = True
+            feed.url = keychain.get(_secret(feed.id))
+        feeds.append(feed)
+    if moved:
+        save_feeds(vault_root, feeds)
     return feeds
 
 
 def save_feeds(vault_root: Path, feeds: list[Feed]) -> None:
-    atomic_write_json(vault_root / FEEDS_FILE, [asdict(f) for f in feeds])
+    """Saves the list; the addresses stay in the keychain (set_url), never in the vault."""
+    atomic_write_json(vault_root / FEEDS_FILE, [asdict(f) | {"url": ""} for f in feeds])
+
+
+def set_url(vault_root: Path, feed_id: str, url: str) -> Feed:
+    """Give a subscribed calendar its secret address on this computer."""
+    feeds = load_feeds(vault_root)
+    feed = next((f for f in feeds if f.id == feed_id and not f.file), None)
+    if feed is None:
+        raise SyncError("No such subscribed calendar.")
+    url = normalize_url(url)
+    if any(f.url == url for f in feeds if f.id != feed_id):
+        raise SyncError("That address belongs to another calendar here.")
+    keychain.put(_secret(feed_id), url)
+    feed.url = url
+    return feed
 
 
 def normalize_url(url: str) -> str:
@@ -97,6 +126,7 @@ def add_feed(vault_root: Path, name: str, url: str, color: str = "blue") -> Feed
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "calendar"
     feed = Feed(f"{slug}-{hashlib.sha1(url.encode()).hexdigest()[:6]}", name, url,
                 color if color in EVENT_COLORS else "blue")
+    keychain.put(_secret(feed.id), url)
     save_feeds(vault_root, feeds + [feed])
     return feed
 
@@ -129,6 +159,7 @@ def import_file(vault_root: Path, name: str, data: bytes, color: str = "blue",
 def remove_feed(vault_root: Path, feed_id: str) -> None:
     feed = next((f for f in load_feeds(vault_root) if f.id == feed_id), None)
     save_feeds(vault_root, [f for f in load_feeds(vault_root) if f.id != feed_id])
+    keychain.put(_secret(feed_id), "")  # (the address is only a link; the calendar itself stays in Google / Outlook)
     if feed and feed.file and (vault_root / feed.file).exists():
         from selforg.core.vault import Vault
         Vault(vault_root).trash(vault_root / feed.file)  # restorable from the Trash
@@ -339,7 +370,7 @@ def parse_events(ics: bytes, feed: Feed, start: date, end: date) -> list[Event]:
     return sorted(events, key=lambda ev: ev.sort_key)
 
 
-def sync_feed(vault_root: Path, feed: Feed, today: date | None = None, fetch=fetch_ics) -> int:
+def sync_feed(vault_root: Path, feed: Feed, today: date | None = None, fetch=None) -> int:
     """Download one calendar (or read its imported file) and rewrite its cache. Returns the
     number of events."""
     today = today or date.today()
@@ -348,8 +379,10 @@ def sync_feed(vault_root: Path, feed: Feed, today: date | None = None, fetch=fet
             data = (vault_root / feed.file).read_bytes()
         except OSError:
             raise SyncError("The imported calendar file is missing. Import it again.") from None
+    elif not feed.url:
+        raise SyncError("Paste this calendar's address on this computer (it isn't synced with the vault).")
     else:
-        data = fetch(feed.url)
+        data = (fetch or fetch_ics)(feed.url)  # (looked up now, so tests and the fakes can replace fetch_ics)
     events = parse_events(data, feed, today - SYNC_PAST, today + SYNC_FUTURE)
     out = vault_root / IMPORT_DIR / f"{feed.id}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -370,7 +403,7 @@ def sync_feed(vault_root: Path, feed: Feed, today: date | None = None, fetch=fet
     return len(events)
 
 
-def sync_all(vault_root: Path, fetch=fetch_ics) -> dict[str, str | None]:
+def sync_all(vault_root: Path, fetch=None) -> dict[str, str | None]:
     """Sync every enabled calendar. Returns {feed id: error message or None}."""
     results: dict[str, str | None] = {}
     for feed in load_feeds(vault_root):
@@ -385,4 +418,4 @@ def sync_all(vault_root: Path, fetch=fetch_ics) -> dict[str, str | None]:
 
 
 __all__ = ["DEFAULT_COLOR", "Feed", "SyncError", "add_feed", "fetch_ics", "import_file", "last_synced", "load_feeds",
-           "parse_events", "remove_feed", "save_feeds", "sync_all", "sync_feed", "update_feed"]
+           "parse_events", "remove_feed", "save_feeds", "set_url", "sync_all", "sync_feed", "update_feed"]

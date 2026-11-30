@@ -1,5 +1,8 @@
 # Security and privacy audit (before 1.0)
 
+> **Status (2026-11-29): done**, except M4 (signing; skipped by choice) and L4 (at packaging). What was changed,
+> with evidence: [security-audit-report.md](security-audit-report.md).
+
 Date: 2026-11-28. Scope: the desktop app as others would get it from an installer: Electron (`desktop/electron`),
 the React page, the local Python API (`selforg/api`), core network code, skills, and what's stored where.
 Read-only review; **nothing has been changed**.

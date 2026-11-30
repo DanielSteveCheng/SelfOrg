@@ -143,8 +143,14 @@ def test_calendar_includes_due_tasks_and_is_read_only_for_them(client):
 def test_feeds(client, monkeypatch):
     from selforg.core import calendar_sync
     feed = client.post("/calendar/feeds", json={"name": "School", "url": "webcal://example.com/a.ics"}).json()
-    assert feed["url"].startswith("https://") and feed["synced"] is None
+    assert "url" not in feed and feed["needs_url"] is False and feed["synced"] is None  # the address is a secret
+    assert "example.com" not in client.get("/calendar/feeds").text
     assert client.post("/calendar/feeds", json={"name": "Dup", "url": "https://example.com/a.ics"}).status_code == 400
+    r = client.put(f"/calendar/feeds/{feed['id']}/url", json={"url": "webcal://example.com/b.ics"})
+    assert r.status_code == 200 and "url" not in r.json()
+    assert calendar_sync.load_feeds(client.ctx.root)[0].url == "https://example.com/b.ics"
+    assert client.put(f"/calendar/feeds/{feed['id']}/url", json={"url": "not a link"}).status_code == 400
+    assert client.put("/calendar/feeds/nope/url", json={"url": "https://x.com/c.ics"}).status_code == 400
     assert client.put(f"/calendar/feeds/{feed['id']}", json={"enabled": False}).json()["enabled"] is False
     monkeypatch.setattr(calendar_sync, "sync_all", lambda root: {"x": None})
     assert finish(client, client.post("/calendar/sync").json())["result"] == {"x": None}
@@ -369,6 +375,44 @@ def test_import_fidelity_positions(client, vault, tmp_path):
     other = tmp_path / "notes.csv"
     other.write_text("name,amount\nlunch,12\n")
     assert "No Symbol column" in client.post("/stocks/import", json={"path": str(other)}).json()["detail"]
+
+
+def test_first_start_asks_where_the_vault_goes(tmp_path, monkeypatch):
+    from selforg import config as cfg_mod
+    monkeypatch.setenv("SELFORG_USER_DIR", str(tmp_path / "user"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "user")  # (the default vault too)
+    for env in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        monkeypatch.delenv(env, raising=False)
+    (tmp_path / "user" / "Dropbox" / "SelfOrg Vault").mkdir(parents=True)  # synced there from another computer
+    (tmp_path / "user" / "Documents").mkdir()
+    path = tmp_path / "config.toml"
+    config = cfg_mod.load_config(path)  # a new computer: config.toml says vault = ""
+    assert not cfg_mod.vault_chosen(path) and 'vault = ""' in path.read_text(encoding="utf-8")
+    app = create_app(config, TOKEN, config_path=path, vault_chosen=False)
+    with TestClient(app, headers={"X-SelfOrg-Token": TOKEN}) as c:
+        setup = c.get("/setup").json()
+        assert setup["chosen"] is False and not config.vault.exists()  # nothing created before you choose
+        assert [(x["label"], x["exists"], x["synced"]) for x in setup["choices"]] == [
+            ("Dropbox", True, True), ("This computer only", False, False)]
+        dropbox = setup["choices"][0]["path"]
+        assert c.post("/setup/vault", json={"path": dropbox}).json()["vault"] == dropbox
+    assert cfg_mod.vault_chosen(path) and cfg_mod.load_config(path).vault == Path(dropbox)
+    app = create_app(cfg_mod.load_config(path), TOKEN, config_path=path)
+    with TestClient(app, headers={"X-SelfOrg-Token": TOKEN}) as c:
+        assert c.get("/setup").json() == {"chosen": True, "suggested": dropbox, "choices": []}
+        assert c.post("/setup/vault", json={"path": str(tmp_path)}).status_code == 400  # only once
+
+
+def test_first_start_folder_must_be_picked(tmp_path, monkeypatch):
+    monkeypatch.setenv("SELFORG_USER_DIR", str(tmp_path / "user"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "user")  # (the default vault too)
+    app = create_app(Config(vault=tmp_path / "default"), TOKEN, config_path=tmp_path / "config.toml",
+                     grant_secret="g", vault_chosen=False)
+    with TestClient(app, headers={"X-SelfOrg-Token": TOKEN}) as c:
+        assert c.post("/setup/vault", json={"path": str(tmp_path / "anywhere")}).status_code == 403  # not picked
+        c.post("/grants", json={"paths": [str(tmp_path / "mine")]}, headers={"X-SelfOrg-Grant": "g"})
+        assert c.post("/setup/vault", json={"path": str(tmp_path / "mine")}).status_code == 200
+    assert (tmp_path / "mine").is_dir()
 
 
 def test_settings_change_config_lines_only(vault, tmp_path, monkeypatch):
@@ -633,7 +677,7 @@ def test_import_ics_file_route(client, vault, tmp_path):
                               f"DTSTART:{day}", f"DTEND:{day}", "END:VEVENT", "END:VCALENDAR", ""]),
                    encoding="utf-8")
     r = client.post("/calendar/feeds/import", json={"path": str(ics), "color": "cyan"}).json()
-    assert (r["name"], r["imported"], r["url"]) == ("My Schedule", 1, "") and r["file"].startswith("_calendar/files/")
+    assert (r["name"], r["imported"], r["needs_url"]) == ("My Schedule", 1, False) and r["file"].startswith("_calendar/files/")
     assert [(u["title"], u["description"]) for u in r["untimed"]] == [("MUSIC 0515", "Violin")]  # no time: ask about it
     assert client.get("/calendar/feeds").json()[0]["untimed"][0]["title"] == "MUSIC 0515"
     evs = client.get("/calendar/events", params={"start": TODAY.isoformat(), "end": TODAY.isoformat()}).json()

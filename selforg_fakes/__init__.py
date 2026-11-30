@@ -9,13 +9,14 @@ from datetime import datetime
 
 from PIL import Image
 
-from selforg.core import canvas, claude, feed, radar, stocks, transcribe, weather
+from selforg.core import calendar_sync, canvas, claude, feed, radar, stocks, transcribe, weather
 
 
 def install() -> None:
     install_claude()
     install_transcriber()
     canvas.fetch_json = fake_canvas
+    calendar_sync.fetch_ics = fake_ics
     feed.sources.http_get = fake_feed_get  # (patched where the searches look it up)
     weather.get_weather = lambda location, unit="fahrenheit": weather.Weather(
         place="Testville", temp=61, feels_like=60, code=2, high=66, low=48, rain_chance=10, unit="F",
@@ -25,6 +26,14 @@ def install() -> None:
     radar.fetch_radar = lambda lat, lon, span_px=256, aspect=1.5: radar.Radar(
         Image.new("RGB", (span_px, int(span_px / aspect)), (30, 32, 40)),
         Image.new("RGBA", (span_px, int(span_px / aspect)), (0, 0, 0, 0)), datetime.now(), lat, lon)
+
+
+def fake_ics(url: str, timeout: float = 20) -> bytes:
+    """A subscribed calendar with one event today."""
+    day = datetime.now().strftime("%Y%m%d")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:fake@calendar", "SUMMARY:Team sync",
+             f"DTSTART:{day}T100000", f"DTEND:{day}T110000", "END:VEVENT", "END:VCALENDAR", ""]
+    return "\r\n".join(lines).encode()
 
 
 def fake_claude(prompt: str, *, stdin: str, system_prompt: str, model: str = "sonnet", json_schema=None,
@@ -104,7 +113,7 @@ FAKE_RELATED = {"recommendedPapers": [
      "externalIds": {"DOI": "10.7777/decode"}, "citationCount": 4}]}
 
 
-def fake_feed_get(url: str, timeout: int = 20) -> bytes:
+def fake_feed_get(url: str, timeout: int = 20, **_) -> bytes:
     """Canned answers from each feed source (no network)."""
     import json as _json
     if "export.arxiv.org" in url:

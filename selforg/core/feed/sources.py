@@ -26,9 +26,9 @@ SUMMARY_CHARS = 60_000  # of an article's text sent to Claude
 # ---- the network (one GET function, replaced in tests) --------------------------------
 
 
-def http_get(url: str, timeout: int = 20) -> bytes:
+def http_get(url: str, timeout: int = 20, public_only: bool = False) -> bytes:
     try:
-        return net.get(url, timeout=timeout, headers={"User-Agent": USER_AGENT}).body
+        return net.get(url, timeout=timeout, headers={"User-Agent": USER_AGENT}, public_only=public_only).body
     except net.HttpError as err:
         if err.status == 429:
             raise FeedError("busy right now (too many requests); try again later") from err
@@ -252,7 +252,8 @@ def pdf_text(url: str, get=None) -> str:
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
 
-    data = (get or http_get)(url, timeout=40)
+    # A PDF link comes from outside data, so it may only point at a public web server.
+    data = get(url, timeout=40) if get else http_get(url, timeout=40, public_only=True)
     if len(data) > MAX_PDF_BYTES:
         raise FeedError("That PDF is too large to summarize.")
     if not data.startswith(b"%PDF"):

@@ -10,7 +10,8 @@ interface Bridge {
   pickFiles(options?: { multiple?: boolean; filters?: { name: string; extensions: string[] }[] }): Promise<string[]>;
   pickFolder(defaultPath?: string): Promise<string | null>;
   printPage(options: { url: string; pdf?: boolean; name?: string }): Promise<{ file?: string; printed?: boolean; canceled?: boolean; error?: string }>;
-  pathForFile(file: File): string;
+  pathForFile(file: File): Promise<string>; // approved for the engine (a file grant)
+  restartEngine(): Promise<void>; // start the engine again (on the vault chosen at first start) and reload
   windowControls?: {
     minimize(): Promise<void>;
     toggleMaximize(): Promise<boolean>;
@@ -155,6 +156,10 @@ export const desktop = {
     if (window.selforg) void window.selforg.openExternal(url);
     else window.open(url, "_blank", "noopener");
   },
+  async restartEngine() {
+    if (window.selforg) await window.selforg.restartEngine();
+    else window.location.reload();
+  },
   async pickFolder(defaultPath?: string): Promise<string | null> {
     return window.selforg ? window.selforg.pickFolder(defaultPath) : null;
   },
@@ -169,8 +174,8 @@ export const desktop = {
   showInFolder(path: string) {
     if (window.selforg) void window.selforg.showInFolder(path);
   },
-  pathForFile(file: File): string {
-    return window.selforg ? window.selforg.pathForFile(file) : "";
+  pathForFile(file: File): Promise<string> {
+    return window.selforg ? window.selforg.pathForFile(file) : Promise.resolve("");
   },
   async openPath(path: string) {
     if (window.selforg) {

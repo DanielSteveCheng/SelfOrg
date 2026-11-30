@@ -18,6 +18,7 @@ dependencies = [
     "icalendar>=6",
     "recurring-ical-events>=3",
     "tzdata",
+    "keyring>=25",  # secrets in the OS keychain (Windows Credential Manager)
 ]
 
 [project.optional-dependencies]

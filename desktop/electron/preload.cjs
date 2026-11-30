@@ -12,8 +12,14 @@ contextBridge.exposeInMainWorld("selforg", {
   pickFiles: (options) => ipcRenderer.invoke("pick-files", options),
   pickFolder: (defaultPath) => ipcRenderer.invoke("pick-folder", defaultPath),
   printPage: (options) => ipcRenderer.invoke("print-page", options),
-  // Dropped files: Electron no longer exposes File.path, so ask for it here.
-  pathForFile: (file) => webUtils.getPathForFile(file),
+  restartEngine: () => ipcRenderer.invoke("restart-engine"), // after choosing the vault folder on first start
+  // Electron no longer exposes File.path: find it here (only real dropped files have one), and have
+  // the main process approve it before the page sends it to the engine.
+  pathForFile: async (file) => {
+    const filePath = webUtils.getPathForFile(file);
+    if (filePath) await ipcRenderer.invoke("grant-dropped", filePath);
+    return filePath;
+  },
   // The custom title bar's buttons.
   windowControls: {
     minimize: () => ipcRenderer.invoke("window-minimize"),

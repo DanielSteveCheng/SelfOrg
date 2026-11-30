@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, replace
 from datetime import date
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -161,7 +160,8 @@ def _feed_json(root, feed: calendar_sync.Feed) -> dict:
     untimed = []
     if feed.file:  # enrolled classes with no set time (left off the calendar; you add their times)
         untimed = [asdict(u) for u in calendar_sync.untimed_in_file(root / feed.file)]
-    return {"id": feed.id, "name": feed.name, "url": feed.url, "color": feed.color,
+    # The address itself is a secret (anyone with it can read the calendar): never sent back.
+    return {"id": feed.id, "name": feed.name, "needs_url": not feed.file and not feed.url, "color": feed.color,
             "enabled": feed.enabled, "synced": iso(synced), "events": count,
             "file": feed.file,  # "" = a subscription; else an imported .ics kept in the vault
             "untimed": untimed}
@@ -190,7 +190,7 @@ class FeedImport(BaseModel):
 def import_feed(body: FeedImport, ctx: Context = Depends(get_ctx)) -> dict:
     """Add a calendar from an .ics file, e.g. a class schedule downloaded from the school's
     student system. It's copied into the vault and shown read-only, like a subscription."""
-    file = Path(body.path)
+    file = ctx.granted(body.path)
     if file.suffix.lower() != ".ics" or not file.is_file():
         raise HTTPException(400, "Pick an .ics calendar file")
     if file.stat().st_size > calendar_sync.MAX_ICS_BYTES:
@@ -214,6 +214,16 @@ def edit_feed(feed_id: str, body: FeedEdit, ctx: Context = Depends(get_ctx)) -> 
                    enabled=feed.enabled if body.enabled is None else body.enabled)
     calendar_sync.update_feed(ctx.root, feed)
     return _feed_json(ctx.root, feed)
+
+
+class FeedUrl(BaseModel):
+    url: str
+
+
+@router.put("/feeds/{feed_id}/url")
+def set_feed_url(feed_id: str, body: FeedUrl, ctx: Context = Depends(get_ctx)) -> dict:
+    """Set a subscribed calendar's secret address on this computer (kept in its keychain)."""
+    return _feed_json(ctx.root, calendar_sync.set_url(ctx.root, feed_id, body.url))
 
 
 @router.delete("/feeds/{feed_id}")

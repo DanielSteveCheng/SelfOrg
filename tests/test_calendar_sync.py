@@ -145,6 +145,31 @@ def test_feeds_add_sync_store_and_remove(tmp_path):
     assert any(e.title == "Bio lab" for e in CalendarStore(tmp_path).month(2026, 11))
     cs.remove_feed(tmp_path, f.id)
     assert cs.load_feeds(tmp_path) == [] and not any(e.feed for e in CalendarStore(tmp_path).month(2026, 11))
+    from selforg.core import keychain
+    assert keychain.get(f"calendar-url:{f.id}") == ""  # its address is gone from the keychain too
+
+
+def test_calendar_addresses_stay_out_of_the_vault(tmp_path, monkeypatch):
+    """The secret iCal address lets anyone read the calendar: it's kept in this computer's keychain."""
+    import json
+
+    from selforg.core import keychain
+    f = cs.add_feed(tmp_path, "School", "https://example.com/secret-abc.ics")
+    assert "secret-abc" not in (tmp_path / cs.FEEDS_FILE).read_text(encoding="utf-8")
+    assert keychain.get(f"calendar-url:{f.id}") == "https://example.com/secret-abc.ics"
+    # An older vault with the address in feeds.json: moved to the keychain on first read.
+    (tmp_path / cs.FEEDS_FILE).write_text(json.dumps([{"id": "old-1", "name": "Old", "url": "https://example.com/old.ics"}]),
+                                          encoding="utf-8")
+    assert cs.load_feeds(tmp_path)[0].url == "https://example.com/old.ics"
+    assert "old.ics" not in (tmp_path / cs.FEEDS_FILE).read_text(encoding="utf-8")
+    # Another computer (an empty keychain) sees the calendar but needs its address once.
+    monkeypatch.setattr(keychain, "_memory", {})
+    feed = cs.load_feeds(tmp_path)[0]
+    assert feed.url == ""
+    with pytest.raises(cs.SyncError, match="Paste this calendar's address"):
+        cs.sync_feed(tmp_path, feed, fetch=lambda url: GOOGLE)
+    assert cs.set_url(tmp_path, "old-1", "webcal://example.com/old.ics").url == "https://example.com/old.ics"
+    assert cs.sync_feed(tmp_path, cs.load_feeds(tmp_path)[0], today=date(2026, 11, 13), fetch=lambda url: GOOGLE) > 0
 
 
 def test_two_computers_no_doubles(tmp_path):

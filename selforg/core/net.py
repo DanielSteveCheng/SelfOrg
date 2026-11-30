@@ -13,7 +13,9 @@ Tests replace each feature's own fetch function (e.g. `weather._get_json`, `feed
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import socket
 import threading
 import time
 import urllib.error
@@ -63,12 +65,30 @@ def wait_turn(url: str) -> None:
         _last_request[host] = _clock()
 
 
+def is_public(host: str) -> bool:
+    """True if every address `host` resolves to is on the public internet (not this computer, the home
+    or school network, or link-local)."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (OSError, UnicodeError):
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return bool(infos)
+
+
 def get(url: str, *, headers: dict[str, str] | None = None, timeout: float = 20,
-        max_bytes: int = MAX_BYTES) -> Response:
+        max_bytes: int = MAX_BYTES, public_only: bool = False) -> Response:
     """GET a URL. Raises HttpError (with .status) on HTTP errors, failed connections and
-    responses over `max_bytes`."""
-    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+    responses over `max_bytes`. `public_only`: refuse addresses on this computer or a local network
+    (for URLs that came from outside data, e.g. a paper's PDF link)."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https"):
         raise HttpError(f"Not a web address: {url[:80]}")
+    if public_only and not is_public(parts.hostname or ""):
+        raise HttpError(f"Not a public web address: {parts.hostname}")
     wait_turn(url)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*", **(headers or {})})
     try:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -56,7 +55,7 @@ class NewPath(BaseModel):
 def make_path(body: NewPath, ctx: Context = Depends(get_ctx)) -> dict:
     if not body.topic.strip():
         raise HTTPException(400, "Name the skill you want to learn")
-    files = [Path(f) for f in body.files]
+    files = [ctx.granted(f) for f in body.files]
     for f in files:
         materials.extract_text(f)  # fail now (400), not halfway through the job
 
@@ -115,7 +114,7 @@ def add_materials(name: str, body: Files, ctx: Context = Depends(get_ctx)) -> di
     added, errors = [], {}
     for raw in body.paths:
         try:
-            added.append(learn.add_material(t, Path(raw)).name)
+            added.append(learn.add_material(t, ctx.granted(raw)).name)
         except (materials.MaterialError, OSError) as err:
             errors[raw] = str(err)
     return {"added": added, "errors": errors}

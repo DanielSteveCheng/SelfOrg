@@ -6,7 +6,6 @@ import io
 import time as clock
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, Response
@@ -122,7 +121,7 @@ class PositionsFile(BaseModel):
 def import_positions(body: PositionsFile, ctx: Context = Depends(get_ctx)) -> dict:
     """Add every ticker from a brokerage positions .csv (e.g. Fidelity's) to the watchlist.
     Only the symbols are read; nothing about the positions is kept."""
-    file = Path(body.path)
+    file = ctx.granted(body.path)
     if file.suffix.lower() != ".csv" or not file.is_file():
         raise HTTPException(400, "Pick the positions .csv file")
     if file.stat().st_size > 5_000_000:

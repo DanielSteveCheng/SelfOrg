@@ -85,6 +85,12 @@ Later, a GitHub Actions workflow can do the same on a `v*` tag.
 6. A test: install the built `.exe` into a temporary folder in CI-like conditions, launch it, check
    `/health`, and uninstall.
 7. README: "Install" becomes "download the latest installer". The Git setup moves under Development.
+8. Security items left for packaging (`docs/audit/security-audit-report.md`):
+   - **L4:** serve the page from an `app://` scheme instead of `file://`, then drop `"null"` from
+     `api/app.py: ALLOWED_ORIGINS`.
+   - Run `npm audit` and `pip-audit -r requirements/app.lock` in the release script (fail the build on
+     findings).
+   - **M4** signing stays optional (see Code signing).
 
 ## Open questions
 - The releases repo's name, and whether the main repo should simply be public instead.

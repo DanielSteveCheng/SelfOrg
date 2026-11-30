@@ -3,8 +3,8 @@
 A desktop app for daily tasks, a Markdown notes vault, and Claude-powered study tools: Electron + React +
 Tailwind in `desktop/`, over a local Python engine (`selforg/api`, a FastAPI server on 127.0.0.1, built on the
 pure logic in `selforg/core`). README.md is the user-facing manual. Plans: `docs/packaging-plan.md` (installer +
-auto-updates, next), `docs/mobile-plan.md`. Audits: `docs/audit/` (security-audit.md stays out of the public repo
-until its High items are fixed). The old Textual terminal app was retired on 2026-11-28.
+auto-updates, next), `docs/mobile-plan.md`. Audits: `docs/audit/` (all done 2026-11-29; each has a `-report.md`
+with evidence). The old Textual terminal app was retired on 2026-11-28.
 
 ## Commands
 - App (development): in `desktop/`, `npm run dev`. Engine alone: `.venv/Scripts/python -m selforg.api --vault <tmp dir>`.
@@ -30,7 +30,9 @@ until its High items are fixed). The old Textual terminal app was retired on 202
   share the same left/right edges and width where it makes sense; give the container and the list the same side
   padding (e.g. TaskPanel's add-task box and its rows both use `px-1.5`). Padding is symmetric (`px-*` / `py-*`).
   Check new layouts in a screenshot at a narrow and a wide window size.
-- The vault is synced across computers (OneDrive): plain files only, never a shared database. Always write through
+- The vault is synced across computers by whatever the user picked (OneDrive, Dropbox, Google Drive, iCloud,
+  Syncthing, or nothing): plain files only, never a shared database. A hosted option is only a design
+  (`docs/hosted-sync-design.md`). Always write through
   `core/files.py` (`atomic_write` / `atomic_write_json`: `<name>.tmp`, then replace; it retries while OneDrive holds
   a file, then raises `FileBusyError` → 503 with a clear message). Read JSON with `files.read_json(path, default)`.
   Names starting with `.` or `_` are reserved for the app (`_tasks`, `.trash`).
@@ -39,10 +41,14 @@ until its High items are fixed). The old Textual terminal app was retired on 202
   `send2trash.send2trash`.
 - Per-computer files live in `~/.selforg/` and go through `core/local.py` (`local.path(name)`, `local.load/save`;
   `local.HOME` is redirected by `tests/conftest.py` for every test and by `SELFORG_HOME` for UI tests):
-  `config.toml`, `state.json` (UI state), `canvas.json` (Canvas token), `feed.json` (OpenAlex key),
-  `feed_items.json` (Feed cache). Secrets never go in the vault or in API responses.
+  `config.toml`, `state.json` (UI state), `canvas.json` (Canvas address), `feed_items.json` (Feed cache).
+  **Secrets** (Canvas token, OpenAlex key, calendar addresses) go in the OS keychain through `core/keychain.py` (`get` / `put`;
+  Windows Credential Manager via `keyring`; a `secrets.json` fallback only where there's no keychain); old
+  plain-text copies are moved there on first read. Tests use an in-memory keychain (conftest), UI tests a file
+  in their home (`keychain.use_file()`). Secrets never go in the vault, files, logs or API responses.
 - **Every network call is a GET, and goes through `core/net.py`** (http(s) only, size cap, per-host spacing,
-  `HttpError` with `.status`). Each feature keeps its own small fetch function so tests can replace it
+  `HttpError` with `.status`; `public_only=True` for URLs that came from outside data, e.g. a paper's PDF link:
+  refuses this computer and local networks). Each feature keeps its own small fetch function so tests can replace it
   (`weather._get_json`, `stocks.fetch_quote`, `radar._fetch`, `calendar_sync.fetch_ics`, `canvas.fetch_json`,
   `feed.sources.http_get`). Outside sources are read-only in the app.
 - Claude features call headless Claude Code (`claude -p`), not the Anthropic API (the user wants no API costs).
@@ -59,12 +65,23 @@ until its High items are fixed). The old Textual terminal app was retired on 202
 - Engine start: Electron (`desktop/electron/main.cjs`) spawns `python -m selforg.api` with a random token and
   `--parent-pid`; the engine binds 127.0.0.1, **listens, then prints** `SELFORG_API_READY {port}` (listening first
   matters: the page connects as soon as it reads that line). The app stops it with `POST /shutdown`.
+  **First start:** a new config.toml has `vault = ""` (`config.vault_chosen`); the engine then creates nothing and
+  runs no background work, and the page shows `SetupView` (`GET /setup` lists sync folders found by
+  `config.vault_choices`; `POST /setup/vault` takes a suggestion or a granted folder), then `restartEngine()` (main
+  starts a new engine and reloads the page). `--vault` / `SELFORG_VAULT` count as chosen; UI tests use
+  `launch(..., { firstRun: true })` with `SELFORG_USER_DIR` as the user folder (changing USERPROFILE crashes Electron).
   **Never read stdin in a thread in the API** (Windows deadlocks native imports).
   Debug: `SELFORG_API_DEBUG=1` (+ `SELFORG_API_STACKS=<file>` for thread dumps).
 - Electron security: `contextIsolation`, `sandbox`, no Node in the page; the preload exposes a few named
   functions only (functions don't cross the bridge reliably: `onState` returns an id for `offState`).
   `open-path` only opens documents, media and folders (anything else is shown in its folder). The Feed's
-  `<webview>` gets no preload/Node, http(s) only, all permission requests denied, pop-ups to the browser.
+  `<webview>` gets no preload/Node, http(s) only (navigation and redirects too), all permission requests denied,
+  downloads cancelled, pop-ups to the browser.
+- **File grants:** routes that read or write outside the vault (imports, exports, materials) only accept paths
+  the main process approved (`ctx.granted(path)`; `POST /grants` needs a second secret, `SELFORG_GRANT_SECRET`,
+  that the page never has). Main approves what the pickers return and what's dropped (`pathForFile` is async:
+  it resolves after the grant). Without a grant secret (engine on its own, pytest) no grant is needed.
+- Logs never show secrets: `api/logs.py` masks `?t=` and `&sig=` in uvicorn's logs.
 - Study pages (decks, sheets, guides) run their own scripts, so they never get the API token: `GET /study/items`
   gives each a signed address (`/study/page?path=…&sig=…`, HMAC with a per-run secret; `context.require_token`
   exempts only that route). Pages built from an older template are rebuilt. CDN scripts are pinned with SRI hashes.
@@ -94,7 +111,8 @@ until its High items are fixed). The old Textual terminal app was retired on 202
   the user's files in `<vault>/_animations/`; otherwise `core/builtin_animations.py` draws the scene (Rich markup →
   `[text, color, bold]` runs via `GET /weather/animation`). README "Weather animations" is the user guide.
 - Calendar sync (read-only): `core/calendar_sync.py` expands the feeds in `_calendar/feeds.json` into
-  `_calendar/_imported/<id>.md`; `.ics` files import as feeds with `Feed.file` (a copy in `_calendar/files/`).
+  `_calendar/_imported/<id>.md`; the secret iCal addresses are per computer in the keychain
+  (`calendar-url:<id>`; feeds.json keeps `url: ""`, old ones migrate on read; `needs_url` → "Paste address…"); `.ics` files import as feeds with `Feed.file` (a copy in `_calendar/files/`).
   `sync_feed` rewrites a cache only when its events changed (this computer's sync time: state.json
   `calendar_synced`), and `CalendarStore.imported` reads only ids in feeds.json (OneDrive conflict copies would
   double every event). Class-schedule quirks: a weekly rule's DTSTART on a day not in BYDAY is excluded, and
@@ -154,8 +172,8 @@ Keywords sync in `<vault>/_feed/feed.json`, saved articles in `_feed/saved.json`
 computer. Explore = `skills/research-explorer` + Semantic Scholar recommendations. Daily refresh: `feed_stale`.
 
 ## Roadmap
-- **Next: packaging** (`docs/packaging-plan.md`): installer with a private Python, auto-updates. Remaining
-  security items before 1.0 are in `docs/audit/security-audit.md` (Medium: secrets in the OS keychain, calendar
-  URLs per computer, block Feed downloads, code signing).
+- **Next: packaging** (`docs/packaging-plan.md`): installer with a private Python, auto-updates. Security items
+  left for it: L4 (`app://`, then drop `Origin: null`), `pip-audit` in the release script, optional signing (M4).
+- **Later: hosted sync** (`docs/hosted-sync-design.md`, design only): end-to-end encrypted copies in Postgres.
 - **Planned: mobile (iPhone)** (`docs/mobile-plan.md`, not started): the PC stays the server, reached through
   Tailscale; QR pairing gives limited device tokens. Phase 1: tasks (with checklists) + flashcard review.

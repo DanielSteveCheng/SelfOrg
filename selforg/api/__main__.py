@@ -38,22 +38,29 @@ def main() -> None:
     from selforg.api.app import create_app
     from selforg.config import config_path as default_config_path
     from selforg.config import load_config
-    from selforg.core import local
+    from selforg.core import keychain, local
 
     # SELFORG_HOME replaces ~/.selforg (config.toml, state.json, canvas.json, the Feed's files), so
     # UI tests never touch this computer's real settings.
     if home := os.environ.get("SELFORG_HOME"):
         local.use_home(home)
+        keychain.use_file()  # (secrets in that home too: UI tests never touch the real keychain)
     config_path = default_config_path()
     if args.fake_network:
-        import selforg_fakes  # (a checkout only: never shipped in the installer)
+        try:
+            import selforg_fakes  # (a source checkout only: never shipped in the installer)
+        except ImportError:
+            sys.exit("--fake-network is for the tests in a source checkout; this copy doesn't include them.")
         selforg_fakes.install()
 
     config = load_config(config_path)
     if args.vault:
         config.vault = args.vault
+    from selforg.config import vault_chosen
+    chosen = bool(args.vault or os.environ.get("SELFORG_VAULT")) or vault_chosen(config_path)
     token = os.environ.get("SELFORG_API_TOKEN") or None
-    app = create_app(config, token, background=not args.no_background, config_path=config_path)
+    app = create_app(config, token, background=not args.no_background, config_path=config_path,
+                     grant_secret=os.environ.get("SELFORG_GRANT_SECRET") or None, vault_chosen=chosen)
     if token is None:
         print(f"Token: {app.state.ctx.token}", file=sys.stderr)
 
@@ -70,6 +77,8 @@ def main() -> None:
         fd = os.open(dump, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)  # (faulthandler takes a file descriptor)
         faulthandler.dump_traceback_later(int(os.environ.get("SELFORG_API_STACKS_AFTER", "25")), file=fd)
     server = uvicorn.Server(uvicorn.Config(app, log_level="info" if debug else "warning", access_log=debug))
+    from selforg.api import logs
+    logs.install()  # (the token and study-page signatures never reach a log)
 
     app.state.shutdown = lambda: setattr(server, "should_exit", True)  # POST /shutdown
     if args.parent_pid:
