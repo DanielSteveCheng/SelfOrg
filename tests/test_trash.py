@@ -1,4 +1,3 @@
-import asyncio
 
 import pytest
 import send2trash
@@ -66,47 +65,3 @@ def test_empty_trash_uses_recycle_bin(tmp_path, recycled):
     assert v.empty_trash() == 2 and v.trash_items() == [] and len(recycled) == 3
 
 
-def test_trash_window_ui(tmp_path, monkeypatch, recycled):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import radar, state, stocks, weather
-    from selforg.screens.dialogs import ConfirmDialog
-    from selforg.screens.notes import NotesView
-    from selforg.screens.trash import TrashScreen
-
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-    vault_dir = tmp_path / "vault"
-    v = Vault(vault_dir)
-    keep = v.create_note(v.root, "Bio/keep me")
-    v.trash(keep)
-    v.trash(v.create_note(v.root, "junk"))
-
-    async def run():
-        app = SelfOrgApp(Config(vault=vault_dir))
-        async with app.run_test(size=(150, 44)) as pilot:
-            await pilot.press("2"); await pilot.pause()
-            await pilot.click(ui.btn(app, "show_trash")); await pilot.pause()
-            screen = app.screen
-            assert isinstance(screen, TrashScreen) and len(screen.items) == 2
-            assert "2 items" in str(screen.query_one("#trash-title").render())
-            # select "keep me.md" and restore it
-            row = [i.name for i in screen.items].index("keep me.md")
-            screen.query_one("DataTable").move_cursor(row=row)
-            on_screen = lambda name: next(b for b in screen.query("Button") if b.name == name)  # noqa: E731
-            await pilot.click(on_screen("restore")); await pilot.pause()
-            assert keep.exists() and len(screen.items) == 1
-            # empty the rest into the (stub) Recycle Bin
-            await pilot.click(on_screen("empty")); await pilot.pause()
-            assert isinstance(app.screen, ConfirmDialog)
-            await pilot.click("#yes"); await pilot.pause()
-            assert len(recycled) == 1 and app.screen.items == []
-            await pilot.press("escape"); await pilot.pause()
-            assert not isinstance(app.screen, TrashScreen)
-            # the restored note shows up in the Notes tree again
-            assert app.query_one(NotesView).vault.find_note("keep me") == keep
-
-    asyncio.run(run())

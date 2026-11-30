@@ -51,7 +51,7 @@ def calendar_stale(ctx: Context, now: datetime) -> bool:
 
 def canvas_stale(ctx: Context, now: datetime) -> bool:
     from selforg.core import canvas
-    if not canvas.load_settings().ready:
+    if not ctx.config.is_on("canvas") or not canvas.load_settings().ready:
         return False
     last = canvas.load_snapshot(ctx.root).synced_at
     return last is None or now - last > SYNC_STALE
@@ -61,6 +61,8 @@ def feed_stale(ctx: Context, now: datetime) -> bool:
     """The Feed looks for new articles once a day (if it's on and has keywords)."""
     from selforg.core import feed
     cfg = feed.load_config(ctx.root)
+    if not ctx.config.is_on("feed"):  # turned off in Settings
+        return False
     return cfg.daily and bool(cfg.keywords) and feed.is_stale(feed.load_cache(), now)
 
 
@@ -95,13 +97,13 @@ class Background:
             if self.ctx.config.notifications:
                 try:
                     check_reminders(self.ctx)
-                except Exception:  # noqa: BLE001 - never kill the loop
+                except Exception:  # never kill the loop
                     pass
             if datetime.now() >= next_sync:
                 next_sync = datetime.now() + SYNC_EVERY
                 start_sync(self.ctx)
                 from selforg.core import canvas
-                if canvas.load_settings().ready:
+                if self.ctx.config.is_on("canvas") and canvas.load_settings().ready:
                     start_canvas_sync(self.ctx)
                 if feed_stale(self.ctx, datetime.now()):
                     start_feed(self.ctx)

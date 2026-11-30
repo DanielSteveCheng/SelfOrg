@@ -20,9 +20,9 @@ from pathlib import Path
 
 from selforg.core import claude, grades
 from selforg.core.events import CalendarStore, Event, make_event
+from selforg.core.files import atomic_write
 from selforg.core.materials import extract_text
 from selforg.core.tasks import Task, TaskStore
-from selforg.core.files import atomic_write
 
 PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "syllabus.md"
 LEAD_DAYS = 3
@@ -149,7 +149,7 @@ def read_syllabus(file: Path, model: str, today: date | None = None, ask=None) -
     text = extract_text(file)
     today = today or date.today()
     request = f"Today's date: {today.isoformat()}\nFile name: {file.name}\n\nSyllabus text:\n\n{text[:120_000]}"
-    result = ask("Extract the course information from the syllabus on stdin.", stdin=request,
+    result = ask("Extract the course information from the syllabus on stdin.", purpose="syllabus", stdin=request,
                  system_prompt=PROMPT.read_text(encoding="utf-8"), model=model, json_schema=SCHEMA)
     if not isinstance(result.structured, dict):
         raise SyllabusError("Claude couldn't read that syllabus. Try again.")

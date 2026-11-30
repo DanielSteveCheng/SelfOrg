@@ -12,11 +12,16 @@ import tomllib
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-CONFIG_PATH = Path.home() / ".selforg" / "config.toml"
+CONFIG_FILE = "config.toml"  # in ~/.selforg (core/local.py)
+
+
+def config_path() -> Path:
+    from selforg.core import local
+    return local.path(CONFIG_FILE)
 
 
 def _default_vault() -> Path:
-    onedrive = os.environ.get("OneDrive")
+    onedrive = os.environ.get("ONEDRIVE")  # (Windows environment names ignore case)
     base = Path(onedrive) if onedrive else Path.home() / "OneDrive"
     if not base.is_dir():
         base = Path.home()
@@ -36,6 +41,18 @@ class Config:
     remind_minutes_before: int = 10  # how long before a timed event to notify
     task_reminder_time: str = "08:00"  # when to send the daily "due today" summary
     transcribe_model: str = ""  # Whisper model for recordings; empty = automatic (GPU: large-v3-turbo, CPU: small)
+    disabled: str = ""  # tabs / features turned off, e.g. "grades, canvas" (see FEATURES); nothing is deleted
+
+    def is_on(self, feature: str) -> bool:
+        return feature not in features_off(self.disabled)
+
+
+# What can be turned off (Settings → General → Tabs and features). Today always stays.
+FEATURES = ("notes", "study", "learn", "map", "grades", "feed", "canvas")
+
+
+def features_off(text: str) -> set[str]:
+    return {w for w in (x.strip().lower() for x in str(text).split(",")) if w in FEATURES}
 
 
 # Comments written next to each setting in a new config file.
@@ -48,6 +65,7 @@ _COMMENTS = {
     "remind_minutes_before": "notify this many minutes before timed events",
     "task_reminder_time": "24-hour time for the daily tasks-due summary",
     "transcribe_model": 'speech model for recordings: "" = automatic, or e.g. "small", "medium", "large-v3-turbo"',
+    "disabled": 'tabs / features turned off, e.g. "grades, canvas" (notes, study, learn, map, grades, feed, canvas)',
 }
 
 
@@ -59,7 +77,8 @@ def _toml_value(value) -> str:
     return '"' + str(value).replace("\\", "/").replace('"', '\\"') + '"'
 
 
-def write_config(cfg: Config, path: Path = CONFIG_PATH) -> None:
+def write_config(cfg: Config, path: Path | None = None) -> None:
+    path = path or config_path()
     lines = ["# SelfOrg settings for this computer"]
     for f in fields(Config):
         line = f"{f.name} = {_toml_value(getattr(cfg, f.name))}"
@@ -70,7 +89,8 @@ def write_config(cfg: Config, path: Path = CONFIG_PATH) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def load_config(path: Path = CONFIG_PATH) -> Config:
+def load_config(path: Path | None = None) -> Config:
+    path = path or config_path()
     if not path.exists():
         cfg = Config(vault=_default_vault())
         write_config(cfg, path)
@@ -131,12 +151,19 @@ def check_value(key: str, value):
         raise ConfigError(f"{key} must be one of: {', '.join(CHOICES[key])}")
     if key == "task_reminder_time" and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", text):
         raise ConfigError("The reminder time must look like 08:00 (24-hour)")
+    if key == "disabled":
+        words = [w.strip().lower() for w in text.split(",") if w.strip()]
+        unknown = [w for w in words if w not in FEATURES]
+        if unknown:
+            raise ConfigError(f"Unknown tab or feature: {', '.join(unknown)} (choose from {', '.join(FEATURES)})")
+        return ", ".join(f for f in FEATURES if f in words)  # tidy, in a fixed order
     if key == "claude_model" and not text:
         raise ConfigError("Pick a Claude model")
     return text
 
 
-def update_config(changes: dict, path: Path = CONFIG_PATH) -> Config:
+def update_config(changes: dict, path: Path | None = None) -> Config:
+    path = path or config_path()
     """Change some settings in config.toml (written atomically) and return the new config."""
     from selforg.core.files import atomic_write
 

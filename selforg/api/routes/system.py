@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
 from selforg.api.convert import iso
-from selforg.config import CONFIG_PATH, Config, ConfigError, update_config
+from selforg.config import Config, ConfigError, config_path, update_config
 from selforg.core import claude, state, syllabus, weekly
 
 router = APIRouter(tags=["system"])
@@ -36,7 +36,7 @@ def config(ctx: Context = Depends(get_ctx)) -> dict:
     """This computer's config.toml. The Settings page changes it with PUT /config."""
     out = {f.name: getattr(ctx.config, f.name) for f in fields(Config)}
     out["vault"] = str(ctx.config.vault)
-    out["config_path"] = str(ctx.config_path or CONFIG_PATH)
+    out["config_path"] = str(ctx.config_path or config_path())
     out["editable"] = ctx.config_path is not None
     return out
 

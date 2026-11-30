@@ -5,14 +5,12 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-pytest.importorskip("fastapi")
-from fastapi.testclient import TestClient  # noqa: E402
-
-from selforg.api import create_app  # noqa: E402
-from selforg.config import Config  # noqa: E402
-from selforg.core import claude, stocks, weather  # noqa: E402
-from selforg.core.claude import ClaudeResult  # noqa: E402
+from selforg.api import create_app
+from selforg.config import Config
+from selforg.core import claude, stocks, weather
+from selforg.core.claude import ClaudeResult
 
 TOKEN = "test-token"
 TODAY = date.today()
@@ -212,7 +210,9 @@ def test_weather_is_cached(client, monkeypatch):
 
 def test_radar_png(client, monkeypatch):
     from datetime import datetime
+
     from PIL import Image
+
     from selforg.core import radar
     monkeypatch.setattr(radar, "fetch_radar", lambda lat, lon, span_px: radar.Radar(
         Image.new("RGB", (64, 40)), Image.new("RGBA", (64, 40), (0, 255, 0, 128)), datetime(2026, 11, 17, 9), lat, lon))
@@ -475,6 +475,7 @@ def test_syllabus_read_and_apply(client, vault, tmp_path, monkeypatch):
 
 def test_background_reminders(client, monkeypatch):
     from datetime import datetime
+
     from selforg.api.background import check_reminders
     from selforg.core import notify
     sent = []
@@ -488,7 +489,8 @@ def test_background_reminders(client, monkeypatch):
 def test_note_keep_both_saves_synced_copy(client, vault):
     (vault / "n.md").write_text("mine v1")
     v1 = client.get("/notes/file", params={"path": "n.md"}).json()["version"]
-    import os, time
+    import os
+    import time
     (vault / "n.md").write_text("theirs")  # another computer synced a change
     os.utime(vault / "n.md", (time.time() + 5, time.time() + 5))
     assert client.put("/notes/file", json={"path": "n.md", "text": "mine v2", "version": v1}).status_code == 409
@@ -523,7 +525,8 @@ def test_study_delete_trashes_deck_and_page(client, vault, monkeypatch):
 
 
 def test_graph_3d_server_and_click_queue(client, vault):
-    import json, urllib.request
+    import json
+    import urllib.request
     (vault / "a.md").write_text("x")
     url = client.post("/graph/3d").json()["url"]
     base, token = url.split("/?t=")
@@ -595,22 +598,30 @@ def test_outside_calendars_and_canvas_items_are_read_only(client, vault):
 
 
 def test_study_page_for_in_app_preview(client, vault, monkeypatch):
+    """Study pages run their own scripts, so they're opened by a signed per-page address, never the
+    API token: the signature opens that one page and nothing else."""
     (vault / "bio.md").write_text("cells")
     monkeypatch.setattr(claude, "ask", lambda *a, **k: ClaudeResult("", structured=DECK))
     path = finish(client, client.post("/study/generate", json={"kind": "cards", "target": "bio.md"}).json())["result"]["path"]
     (vault / "study" / "bio - flashcards.html").unlink()  # rebuilt on demand
-    r = client.get("/study/page", params={"path": path})
-    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html") and "Cell?" in r.text
-    assert client.get("/study/page", params={"path": path}, headers={"X-SelfOrg-Token": ""}).status_code == 403
-    assert client.get(f"/study/page?path={path}&t={TOKEN}", headers={"X-SelfOrg-Token": ""}).status_code == 200  # frames use ?t=
     (vault / "study" / "bio - study guide.md").write_text("# Guide\nSee [[bio]] **now**\n", encoding="utf-8")
-    g = client.get("/study/page", params={"path": "study/bio - study guide.md"}).text
+    pages = {i["path"]: i["page"] for i in client.get("/study/items").json()}
+    deck_page, guide_page = pages[path], pages["study/bio - study guide.md"]
+    assert "t=" not in deck_page and "sig=" in deck_page
+    no_token = {"X-SelfOrg-Token": ""}
+    r = client.get(deck_page, headers=no_token)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html") and "Cell?" in r.text
+    g = client.get(guide_page, headers=no_token).text
     assert "<strong>now</strong>" in g and 'href="wiki:bio"' in g
+    # A signature only opens its own page, and gives no access to anything else.
+    other = guide_page.split("sig=")[1]
+    assert client.get(f"/study/page?path={path}&sig={other}", headers=no_token).status_code == 403
+    assert client.get(f"/study/page?path={path}", headers=no_token).status_code == 403
+    assert client.get("/study/items", headers=no_token).status_code == 403
     # The preview copy fits the window; the print copy is untouched.
-    fitted = client.get("/study/page", params={"path": path, "fit": "true"}).text
+    fitted = client.get(deck_page + "&fit=true", headers=no_token).text
     assert "SelfOrg preview: fit" in fitted and fitted.index("SelfOrg preview: fit") < fitted.lower().rindex("</body>")
-    assert "SelfOrg preview: fit" not in client.get("/study/page", params={"path": path}).text
-    assert client.get("/study/page", params={"path": "bio.md"}).status_code == 400
+    assert "SelfOrg preview: fit" not in client.get(deck_page, headers=no_token).text
 
 
 def test_import_ics_file_route(client, vault, tmp_path):
@@ -662,11 +673,11 @@ def test_weather_animation(client, vault):
 # ---- feed ---------------------------------------------------------------------------------
 
 def test_feed_keywords_refresh_explore(client, monkeypatch):
-    from selforg.api import testing
+    import selforg_fakes as testing
     from selforg.core import claude, feed
-    monkeypatch.setattr(feed, "http_get", testing.fake_feed_get)
+    monkeypatch.setattr(feed.sources, "http_get", testing.fake_feed_get)
     monkeypatch.setattr(claude, "ask", testing.fake_claude)
-    monkeypatch.setattr(feed.time, "sleep", lambda s: None)
+    monkeypatch.setattr(feed.actions.time, "sleep", lambda s: None)
 
     assert client.get("/feed").json()["items"] == []
     assert client.post("/feed/refresh").status_code == 400  # no keywords yet
@@ -691,3 +702,24 @@ def test_feed_keywords_refresh_explore(client, monkeypatch):
     assert client.put("/feed/key", json={"openalex_key": "secret-key"}).json() == {"has_key": True}
     assert "secret-key" not in client.get("/feed").text  # never sent back
     assert "secret-key" not in (client.ctx.root / "_feed" / "feed.json").read_text(encoding="utf-8")
+
+
+def test_turn_tabs_and_features_off(client, vault, tmp_path):
+    """Settings → Tabs and features: hidden, not deleted. Canvas off = no Canvas items or syncs."""
+    from selforg.api.app import create_app
+    from selforg.core import canvas
+    config = tmp_path / "config.toml"
+    config.write_text(f'vault = "{vault.as_posix()}"\n', encoding="utf-8")
+    app = create_app(Config(vault=vault), TOKEN, config_path=config)
+    with TestClient(app, headers={"X-SelfOrg-Token": TOKEN}) as c:
+        canvas.save_snapshot(vault, canvas.Snapshot(items=[canvas.Item(
+            key="assignment-1", kind="assignment", title="Lab 3", course="BIO", due=f"{TODAY.isoformat()}T23:59:00")]))
+        params = {"start": TODAY.isoformat(), "end": TODAY.isoformat()}
+        assert any(e["kind"] == "canvas" for e in c.get("/calendar/events", params=params).json())
+        r = c.put("/config", json={"values": {"disabled": "Canvas, grades"}})
+        assert r.status_code == 200 and r.json()["disabled"] == "grades, canvas"  # tidied
+        assert 'disabled = "grades, canvas"' in config.read_text(encoding="utf-8")
+        assert not any(e["kind"] == "canvas" for e in c.get("/calendar/events", params=params).json())
+        assert "turned off" in c.post("/canvas/sync").json()["detail"]
+        assert c.put("/config", json={"values": {"disabled": "today"}}).status_code == 400  # Today always stays
+        assert app.state.ctx.config.is_on("feed") and not app.state.ctx.config.is_on("canvas")

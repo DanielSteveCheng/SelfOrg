@@ -1,4 +1,3 @@
-import asyncio
 from datetime import date, time
 from zoneinfo import ZoneInfo
 
@@ -166,63 +165,10 @@ def test_two_computers_no_doubles(tmp_path):
 
 
 def test_fetch_rejects_web_pages(monkeypatch):
-    class Resp:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def read(self, n): return b"<html>Google Calendar</html>"
-    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda req, timeout=0: Resp())
+    from selforg.core import net
+    monkeypatch.setattr(net, "get", lambda url, **kw: net.Response(b"<html>Google Calendar</html>", {}))
     with pytest.raises(cs.SyncError, match="iCal / ICS"):
         cs.fetch_ics("https://calendar.google.com/calendar/u/0/r")
-
-
-def test_calendar_ui_subscribe_and_read_only(tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import radar, state, stocks, weather
-    from selforg.screens.calendar_feeds import AddFeedDialog, EventInfoDialog, FeedsDialog
-    from selforg.screens.calendar_panel import CalendarPanel, EventDialog
-
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(cs, "fetch_ics", lambda url, timeout=20: OUTLOOK)
-    monkeypatch.setattr(cs, "SYNC_PAST", __import__("datetime").timedelta(days=4000))  # include Nov 2026 always
-
-    async def wait_for(pilot, cond):
-        for _ in range(40):
-            await pilot.pause(0.1)
-            if cond():
-                return True
-        return False
-
-    async def run():
-        app = SelfOrgApp(Config(vault=tmp_path / "vault"))
-        async with app.run_test(size=(160, 46)) as pilot:
-            await pilot.pause(0.3)
-            cal = app.query_one(CalendarPanel)
-            await pilot.click(ui.btn(app, "calendars")); await pilot.pause()
-            assert isinstance(app.screen, FeedsDialog)
-            dialog = app.screen
-            await pilot.click(next(b for b in dialog.query("Button") if b.name == "add")); await pilot.pause()
-            assert isinstance(app.screen, AddFeedDialog)
-            app.screen.query_one("#url").value = "https://outlook.office365.com/owa/calendar/x/calendar.ics"
-            await pilot.click("#add")
-            assert await wait_for(pilot, lambda: not cal.syncing and cs.load_feeds(tmp_path / "vault"))
-            feed_id = cs.load_feeds(tmp_path / "vault")[0].id
-            assert cs.load_feeds(tmp_path / "vault")[0].name == "Outlook"  # named from the link
-            assert "3 events" in str(dialog.query_one("DataTable").get_row_at(0)[2])
-            await pilot.press("escape"); await pilot.pause()
-            team = [e for e in cal.store.month(2026, 11) if e.feed == feed_id]
-            assert len(team) == 3
-            cal._edit(team[0]); await pilot.pause()
-            assert isinstance(app.screen, EventInfoDialog) and not isinstance(app.screen, EventDialog)
-            await pilot.press("escape"); await pilot.pause()
-            cal._delete(team[0]); await pilot.pause()
-            assert len([e for e in cal.store.month(2026, 11) if e.feed == feed_id]) == 3  # can't delete
-
-    asyncio.run(run())
 
 
 # ---- an imported .ics file (e.g. a class schedule from the school's student system) ------

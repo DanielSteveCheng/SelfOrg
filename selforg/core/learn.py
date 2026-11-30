@@ -15,9 +15,9 @@ from datetime import datetime
 from pathlib import Path
 
 from selforg.core import claude
+from selforg.core.files import atomic_write
 from selforg.core.materials import MaterialError, extract_text
 from selforg.core.skills import CLAUDE_SKILLS_DIR
-from selforg.core.files import atomic_write
 
 LEARN_DIR = "Learn"
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
@@ -166,7 +166,7 @@ def make_path(vault_root: Path, topic: str, level: str, goal: str, time_budget: 
     request = (f"Skill to learn: {topic}\nCurrent level: {level}\nGoal: {goal or 'get practically useful fast'}\n"
                f"Time available: {time_budget or 'about 1 hour a day for 2 weeks'}" + _materials_block(new))
     system = (PROMPTS_DIR / "learning_path.md").read_text(encoding="utf-8")
-    result = ask("Write the learning path for the request on stdin.", stdin=request, system_prompt=system, model=model)
+    result = ask("Write the learning path for the request on stdin.", purpose="learn-path", stdin=request, system_prompt=system, model=model)
     body = claude._strip_fences(result.text)
     if not body:
         raise LearnError("Claude returned an empty learning path")
@@ -185,7 +185,7 @@ def rebuild_path(topic: Topic, model: str, ask=None) -> Topic:
                "Keep the goal, level and time budget from its header. Keep every step that is "
                "checked [x] if it still applies (leave it checked).\n\nCurrent path:\n\n" + current + block)
     system = (PROMPTS_DIR / "learning_path.md").read_text(encoding="utf-8")
-    result = ask("Update the learning path as described on stdin.", stdin=request, system_prompt=system, model=model)
+    result = ask("Update the learning path as described on stdin.", purpose="learn-rebuild", stdin=request, system_prompt=system, model=model)
     body = claude._strip_fences(result.text)
     if not body:
         raise LearnError("Claude returned an empty learning path")
@@ -224,7 +224,7 @@ def ask_tutor(topic: Topic, question: str, model: str, ask=None) -> str:
     stdin = f"Conversation so far:\n{convo or '(none yet)'}\n\nStudent: {question}"
     system = ((PROMPTS_DIR / "tutor.md").read_text(encoding="utf-8") + "\n\n# The learning path\n\n" + path_text
               + _materials_block(topic))
-    reply = ask("Reply as the tutor to the student's last message on stdin.", stdin=stdin,
+    reply = ask("Reply as the tutor to the student's last message on stdin.", purpose="tutor", stdin=stdin,
                 system_prompt=system, model=model).text.strip()
     if not reply:
         raise LearnError("The tutor didn't reply. Try again.")

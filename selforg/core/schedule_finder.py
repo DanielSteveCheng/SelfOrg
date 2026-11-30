@@ -62,9 +62,9 @@ class Existing:
 MATCH_AT = 0.75
 MATCH_DAYS = 7
 _NUMBERS = {w: str(n) for n, w in enumerate(
-    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen".split())}
+    ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"])}
 _NUMBERS.update({w: str(n) for n, w in enumerate(
-    "zeroth first second third fourth fifth sixth seventh eighth ninth tenth".split()) if n})
+    ["zeroth", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"]) if n})
 _ABBREV = {"hw": "homework", "hwk": "homework", "pset": "problem set", "ps": "problem set", "oh": "office hours",
            "assn": "assignment", "asgn": "assignment", "hmwk": "homework", "ch": "chapter", "chap": "chapter",
            "proj": "project", "pres": "presentation", "exam": "exam", "test": "exam", "midterms": "midterm"}
@@ -183,7 +183,7 @@ def find(transcript: str, model: str, recorded: date, ask=None,
     if not transcript.strip():
         return []
     stdin = f"Recorded on {recorded:%A} {recorded.isoformat()}.\n\n{transcript}"
-    result = ask("List everything in the lecture transcript on stdin that a student could schedule.",
+    result = ask("List everything in the lecture transcript on stdin that a student could schedule.", purpose="schedule-finder",
                  stdin=stdin, system_prompt=skills.read(SKILL, "rules.md"), model=model,
                  json_schema=json.loads(skills.read(SKILL, "found.schema.json")))
     if not isinstance(result.structured, dict):

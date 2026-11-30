@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import shutil
 from datetime import date
 
 import pytest
@@ -20,7 +22,7 @@ def vault(tmp_path):
 
 
 def fake_ask(reply=None, structured=None, calls=None):
-    def ask(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0):
+    def ask(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0, **_):
         if calls is not None:
             calls.append({"prompt": prompt, "stdin": stdin, "system": system_prompt, "schema": json_schema, "model": model})
         return ClaudeResult(text=reply or "", structured=structured)
@@ -142,10 +144,15 @@ def test_claude_parses_json_output(monkeypatch, tmp_path):
     assert result.text == "hi" and result.structured == {"ok": 1}
 
 
-def test_skills_present_and_installable(tmp_path):
+def test_skills_present_and_installable(tmp_path, monkeypatch):
+    import send2trash
     assert skills.available() == ["cheatsheet", "flashcards", "research-explorer", "schedule-finder"]
     installed = skills.install(tmp_path)
     assert (tmp_path / "flashcards" / "template.html").exists() and len(installed) == 4
+    binned = []
+    monkeypatch.setattr(send2trash, "send2trash", lambda p: (binned.append(Path(p).name), shutil.rmtree(p)))
+    skills.install(tmp_path)  # again: the old copies go to the Recycle Bin, never deleted outright
+    assert sorted(binned) == ["cheatsheet", "flashcards", "research-explorer", "schedule-finder"]
     assert json.loads(skills.read("flashcards", "deck.schema.json"))["required"] == ["title", "cards"]
 
 

@@ -7,8 +7,7 @@ from __future__ import annotations
 import re
 import secrets
 import threading
-from dataclasses import dataclass, field
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,8 +16,8 @@ from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
 from selforg.core import canvas, schedule_finder, study, transcribe
-from selforg.core.tasks import parse_lines
 from selforg.core.files import atomic_write_bytes
+from selforg.core.tasks import parse_lines
 
 router = APIRouter(tags=["transcribe"])
 
@@ -210,7 +209,7 @@ def _scheduled(ctx: Context, around: date) -> list[schedule_finder.Existing]:
                     seen.add(key)
                     out.append(Ex("event", e.title, e.day.isoformat(), e.start.strftime("%H:%M") if e.start else ""))
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
-    for item in canvas.load_snapshot(ctx.root).items:
+    for item in (canvas.load_snapshot(ctx.root).items if ctx.config.is_on("canvas") else []):
         if not item.done:
             out.append(Ex("canvas", item.title, item.due[:10], item.due[11:16] if len(item.due) > 10 else ""))
     return out

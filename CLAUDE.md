@@ -1,224 +1,161 @@
 # SelfOrg
 
-A desktop app (Electron + React in `desktop/`, over a local Python engine: `selforg/api` on `selforg/core`)
-for daily tasks, a Markdown notes vault, and Claude-powered study tools. The original Textual TUI
-(`selforg/app.py`, `selforg/screens/`) still works but is secondary (see Roadmap → Priority).
-README.md is the user-facing manual. Plans: `docs/desktop-plan.md`, `docs/packaging-plan.md` (installer +
-auto-updates, next), `docs/mobile-plan.md`.
+A desktop app for daily tasks, a Markdown notes vault, and Claude-powered study tools: Electron + React +
+Tailwind in `desktop/`, over a local Python engine (`selforg/api`, a FastAPI server on 127.0.0.1, built on the
+pure logic in `selforg/core`). README.md is the user-facing manual. Plans: `docs/packaging-plan.md` (installer +
+auto-updates, next), `docs/mobile-plan.md`. Audits: `docs/audit/` (security-audit.md stays out of the public repo
+until its High items are fixed). The old Textual terminal app was retired on 2026-11-28.
 
 ## Commands
-- Run: `.venv/Scripts/python -m selforg` (add `--vault <tmp dir>` to avoid touching the real vault).
-  `--dev` turns on `app.dev_mode`, which adds testing tools: currently the weather-animation preview bar
-  (F7/F8/F9). Put new testing tools behind `dev_mode`, and hide their bindings with `check_action` otherwise.
-- Test: `.venv/Scripts/python -m pytest -q`. `tests/test_ui.py` drives the real app headlessly with Textual's `Pilot`.
+- App (development): in `desktop/`, `npm run dev`. Engine alone: `.venv/Scripts/python -m selforg.api --vault <tmp dir>`.
+- Python tests: `.venv/Scripts/python -m pytest -q` (includes the lint rules: `tests/test_lint_rules.py`).
+- Desktop: in `desktop/`, `npm run typecheck`, `npm run lint`, `npm test` (lint, then build, then the Playwright
+  UI tests in `desktop/tests/`, which drive the real Electron app + engine on a temporary vault with
+  `--fake-network`).
+- Python lint: `.venv/Scripts/ruff check selforg tests skills scripts selforg_fakes`.
+- `selforg` command line (`selforg/cli.py`): `--install-skills`, `--sample-data`, `--remove-sample-data`, `--config`.
+- Dependencies: `pyproject.toml` (lower bounds); release builds install `requirements/app.lock` (hash-pinned).
+  Dev setup: `pip install --require-hashes -r requirements/dev.lock` then `pip install --no-deps -e .`.
+  See `requirements/README.md` to update the locks.
 
-## Conventions
-- `selforg/core/` holds pure data logic with no Textual imports. `selforg/screens/` holds one view per tab.
-- **Everything must be usable with both mouse and keyboard.** Each view has a `Toolbar` of
-  `(label, action, tooltip)` buttons (`screens/toolbar.py`) that call the same `action_*` methods as the key bindings.
-- Plain-letter key bindings only work outside text inputs. Hide them with `check_action` while an editor has focus.
-- The note editor (TextArea) already uses `ctrl+e/k/u/w/d`. Don't bind those. `NoteEditor` deliberately rebinds
-  `ctrl+a` to Select all (TextArea's default is line start) and adds `ctrl(+shift)+up/down` (line by line) and `ctrl(+shift)+home/end`.
-- The note editor is `screens/note_editor.py` (`NoteEditor(TextArea)`): formatting keys, list continuation and Tab nesting.
-  Its live preview uses `screens/live_preview.py`'s `conceal(raw)`, which **must return text exactly as long as the
-  raw line** (pad with spaces), plus a visual-to-raw column map for clicks. `get_line` returns the concealed Text for
-  non-cursor lines, and `_Highlights` suppresses the syntax highlights for that row.
-  Centered titles, tables and rules may use the full width: `NoteEditor.render_line` redraws those rows *after*
-  layout (only single-row, non-edited lines) using `centered_heading` / `render_table` / `rule_line`, and
-  `_wide_maps` maps the mouse column back to the raw column.
-- **UI alignment:** elements stacked in the same column (an input above a list, fields in a form, toolbar
-  rows) should share the same left/right edges and width where it makes sense. Give the container and the list
-  the same side padding instead of separate values (e.g. TaskPanel's add-task box and its rows both use `px-1.5`).
-  Padding should also be symmetric: an element's left and right padding match, and its top and bottom
-  padding match (use `px-*` / `py-*` rather than different values per side). Check new layouts in a screenshot
-  at a narrow and a wide window size.
-- Switching tabs must move focus into the new pane immediately (see `SelfOrgApp._focus_pane`).
-  Otherwise Textual refocuses a widget in the hidden pane and flips back to it.
-- The vault is synced across computers (OneDrive): plain files only, atomic writes, never a shared database.
-  Always write through `core/files.py` (`atomic_write` / `atomic_write_json`: `<name>.tmp`, then replace). Names starting with `.` or `_` are reserved for the app (`_tasks`, `.trash`).
-- Deleting moves items to `.trash` (`Vault.trash`, which records each item's original path in `.trash/_index.json`).
-  Never permanently delete user data: the Trash window (`screens/trash.py`) restores items or sends them to the OS
-  Recycle Bin via `send2trash` (`Vault.empty_trash`). Tests monkeypatch `send2trash.send2trash`.
+## Rules
+- **Never silence a linter or type checker.** No `eslint-disable`, inline `/* eslint */` config, `@ts-ignore` /
+  `@ts-expect-error` / `@ts-nocheck`, `# noqa`, `# type: ignore`, `pylint: disable`… Fix the code, or change the
+  shared config (`pyproject.toml` `[tool.ruff]`, `desktop/eslint.config.mjs`) for everyone, with a reason.
+  `scripts/check_no_lint_disable.py` enforces it (in pytest and `npm run lint`). ESLint has `noInlineConfig`.
+- **Everything must be usable with both mouse and keyboard.** Every action is a `Toolbar` button (with its key in
+  the tooltip) and a key. Panel keys go through `handleKeys(e, map)` after an `isTyping(e)` check (which also blocks
+  keys while a dialog is open); plain-letter keys never fire while typing.
+- **UI alignment:** elements stacked in the same column (an input above a list, fields in a form, toolbar rows)
+  share the same left/right edges and width where it makes sense; give the container and the list the same side
+  padding (e.g. TaskPanel's add-task box and its rows both use `px-1.5`). Padding is symmetric (`px-*` / `py-*`).
+  Check new layouts in a screenshot at a narrow and a wide window size.
+- The vault is synced across computers (OneDrive): plain files only, never a shared database. Always write through
+  `core/files.py` (`atomic_write` / `atomic_write_json`: `<name>.tmp`, then replace; it retries while OneDrive holds
+  a file, then raises `FileBusyError` → 503 with a clear message). Read JSON with `files.read_json(path, default)`.
+  Names starting with `.` or `_` are reserved for the app (`_tasks`, `.trash`).
+- **Never permanently delete user data.** Deleting moves items to `.trash` (`Vault.trash`, original paths in
+  `.trash/_index.json`); emptying the Trash sends items to the OS Recycle Bin via `send2trash`. Tests monkeypatch
+  `send2trash.send2trash`.
+- Per-computer files live in `~/.selforg/` and go through `core/local.py` (`local.path(name)`, `local.load/save`;
+  `local.HOME` is redirected by `tests/conftest.py` for every test and by `SELFORG_HOME` for UI tests):
+  `config.toml`, `state.json` (UI state), `canvas.json` (Canvas token), `feed.json` (OpenAlex key),
+  `feed_items.json` (Feed cache). Secrets never go in the vault or in API responses.
+- **Every network call is a GET, and goes through `core/net.py`** (http(s) only, size cap, per-host spacing,
+  `HttpError` with `.status`). Each feature keeps its own small fetch function so tests can replace it
+  (`weather._get_json`, `stocks.fetch_quote`, `radar._fetch`, `calendar_sync.fetch_ics`, `canvas.fetch_json`,
+  `feed.sources.http_get`). Outside sources are read-only in the app.
 - Claude features call headless Claude Code (`claude -p`), not the Anthropic API (the user wants no API costs).
+  Every call passes `purpose=` (e.g. `"flashcards"`); the test fakes (`selforg_fakes/`) answer by purpose.
+  **Claude runs with tools off** (`--tools ""`) in an empty temp folder; keep it that way for anything that reads
+  outside text (Feed pages, PDFs, calendars, transcripts): their text can try to steer Claude.
 - Keep README.md up to date whenever keys, buttons, settings or features change.
 
-## Today tab
-- `TodayView` (`screens/today.py`) owns the selected day. Panels (`task_panel`, `calendar_panel`, `stocks_panel`)
-  post `DayChanged` and TodayView moves all panels to that day. Panel-specific keys belong on the panel,
-  so they only apply when focus is inside it.
-- Stock quotes use Yahoo's unofficial chart endpoint (`core/stocks.py`; it's isolated there so it's easy to replace).
-  Fetch in a `@work(thread=True)` worker. Tests replace `stocks.fetch_quote` with a stub and never hit the network.
-- The greeting, weather and radar header is `screens/greeting.py`. Data comes from `core/weather.py` (Open-Meteo,
-  plus ipapi.co when no location is set) and `core/radar.py` (RainViewer radar tiles, max zoom 7, over an Esri
-  dark-gray base map; CARTO tiles now need a key). The radar is drawn with `▀` half blocks.
-  Tests stub `weather.get_weather`, `radar.fetch_radar` and `state.STATE_PATH`.
-- Weather animations: `core/animations.py` looks for the user's files in `<vault>/_animations/`
-  (`<condition>.gif|webp|png|txt`, searched along the fallback chain); otherwise `core/builtin_animations.py`
-  draws the scene live at the widget's size, so it fills the box. Built-in scenes keep a transparent background.
-  README "Weather animations" is the user-facing guide; keep it in sync. The desktop app gets the same scenes from
-  `GET /weather/animation` (Rich markup converted to `[text, color, bold]` runs; user images via `/weather/animation/file`)
-  and draws them in `today/WeatherAnimation.tsx`, with the font scaled so about 6 rows fill the greeting card.
-- Per-machine UI state, such as whether the radar is shown, lives in `~/.selforg/state.json` (`core/state.py`).
-  The TUI never rewrites config.toml. The desktop Settings page changes it only through `config.update_config`
-  (PUT /config), which rewrites just the changed `key = value` lines (comments and the rest stay) and refuses `vault`.
-- Google/Outlook calendar sync (read-only) is done: `core/calendar_sync.py` (icalendar + recurring-ical-events +
-  tzdata) expands the subscribed .ics feeds listed in `_calendar/feeds.json` into `_calendar/_imported/<id>.md`.
-  `CalendarStore.month` merges them, and `Event.feed` marks them read-only (CalendarPanel shows `EventInfoDialog`).
-  `.ics` files (e.g. a school's class schedule export) import as a feed with `Feed.file` (a copy in
-  `_calendar/files/`, read instead of fetched; same name = replace; remove = to Trash): `calendar_sync.import_file`,
-  API `POST /calendar/feeds/import`, TUI Calendars `i` (the generalized `FilePickerDialog`).
-  Every computer syncs the same feeds, so `sync_feed` rewrites a cache only when its events changed (this
-  computer's sync time goes in state.json `calendar_synced`), and `CalendarStore.imported` reads only ids in
-  feeds.json (OneDrive conflict copies like `<id>-LapPotato.md` would show every event twice).
-  Class-schedule quirks (`calendar_sync`): a weekly rule's DTSTART on a day not in BYDAY is excluded (PeopleSoft
-  starts every class on the first day of term), and untimed classes (date-only, zero length) are left off the
-  calendar and listed by `untimed_classes` (API `untimed` on file feeds; desktop `UntimedDialog` offers "Add times…").
-  Edits never lose an event: `CalendarStore.replace` is one write within a file, else add-then-remove with
-  rollback, and `files.atomic_write` retries while OneDrive locks a file (`FileBusyError` → 503 with a clear message).
-  Sync runs as a worker in `CalendarPanel.start_sync` on start (if stale) and every 30 min. The UI is
-  `screens/calendar_feeds.py`. Tests pin `calendar_sync.LOCAL_TZ` and pass a fake `fetch`.
-  **Pending:** two-way sync (OAuth: Google Calendar API / Microsoft Graph; needs a `uid` on `Event`).
+## How the pieces fit
+- `selforg/core/`: pure logic, no web or UI imports. `selforg/api/`: FastAPI routes in `api/routes/` wrap `core/`
+  without changing it; each new route needs a test in `tests/test_api.py`. The API keeps one `ctx.tasks` /
+  `ctx.calendar` store (their caches matter). Background work (reminders, calendar / Canvas / Feed syncs) is
+  `api/background.py`; long work runs as jobs (`ctx.jobs`, polled by the UI with `runJob` / `waitJob`).
+- Engine start: Electron (`desktop/electron/main.cjs`) spawns `python -m selforg.api` with a random token and
+  `--parent-pid`; the engine binds 127.0.0.1, **listens, then prints** `SELFORG_API_READY {port}` (listening first
+  matters: the page connects as soon as it reads that line). The app stops it with `POST /shutdown`.
+  **Never read stdin in a thread in the API** (Windows deadlocks native imports).
+  Debug: `SELFORG_API_DEBUG=1` (+ `SELFORG_API_STACKS=<file>` for thread dumps).
+- Electron security: `contextIsolation`, `sandbox`, no Node in the page; the preload exposes a few named
+  functions only (functions don't cross the bridge reliably: `onState` returns an id for `offState`).
+  `open-path` only opens documents, media and folders (anything else is shown in its folder). The Feed's
+  `<webview>` gets no preload/Node, http(s) only, all permission requests denied, pop-ups to the browser.
+- Study pages (decks, sheets, guides) run their own scripts, so they never get the API token: `GET /study/items`
+  gives each a signed address (`/study/page?path=…&sig=…`, HMAC with a per-run secret; `context.require_token`
+  exempts only that route). Pages built from an older template are rebuilt. CDN scripts are pinned with SRI hashes.
+- Desktop conventions: `App.tsx` owns the tabs (number keys follow the visible tabs) and `navigate()`; Notes, Study
+  and Learn expose `TabHandle.open(target)` (forwardRef). `context.ts`: `useApp()` (config, state, navigate),
+  `isOn` / `featuresOff`. `util.ts` hooks: `useLoad(fetch)` (data loading; only the newest request's answer is
+  kept; `reload()`), `useLatest`, `useListSelection(count)` (clamped selection, next/prev, scroll into view with
+  `data-index` rows), `useInterval`, `useOnFocus`. `components/ui.tsx`: `Panel`, `Toolbar`, `Dialog`,
+  `useEscapeToClose`, `Segmented`, `Badge`, `Chip`, `rowCls`. API response types live in `types.ts`.
+  Effects are for syncing with things outside React (DOM, timers, listeners, widgets); derive values during
+  render instead of copying them into state, and never return anything but a cleanup function from an effect
+  (`scrollIntoView` returns a Promise in current Chromium: use braces).
+- Tabs/features can be turned off (config.toml `disabled = "grades, canvas"`, `config.FEATURES`, `Config.is_on`;
+  desktop `isOn`): hidden, never deleted; Canvas/Feed background syncs and Canvas calendar items stop.
+- Settings (`desktop/src/settings/`): one file per section, shared controls in `controls.tsx`. config.toml changes
+  only through `config.update_config` (PUT /config), which rewrites just the changed `key = value` lines and refuses
+  `vault`. Per-computer UI state goes in `state.json` (PUT /state/<key>), never `localStorage`.
 
-## Study tab and skills
-- `skills/schedule-finder` (rules.md + found.schema.json) is used by `core/schedule_finder.py`: after "Notes with
-  Claude" on a recording, `POST /transcribe/find` lists things to schedule (relative dates counted from the
-  recording's `YYYYMMDD-HHMMSS` audio name) and `notes/FoundItems.tsx` asks before adding each one as a task or
-  event (its own "To schedule" panel, so inserting the notes keeps it). Each item carries `matches`: similar existing tasks,
-  events or Canvas items (`find_similar`: loose wording, abbreviations, numbers must agree, within 7 days),
-  rechecked on Add via `POST /transcribe/similar`; the card then asks "It's already there" / "Add anyway". `POST /transcribe/guide`
-  (`study.add_transcript_to_guide`, `prompts/transcript_guide.md`) merges the transcript into the note's study guide
-  in the speaker's words. The old guide goes to `.trash` first. The UI runs it once per transcript per session.
-- `skills/flashcards` and `skills/cheatsheet` are real Claude Code skills (SKILL.md + rules + fixed HTML template +
-  a stdlib-only build script). The app uses the **same files** (`core/skills.py` loads them) so app-made output
-  matches skill-made output. Change behavior in the skill files, not in app code. `selforg --install-skills`
-  copies them to `~/.claude/skills/`.
-- `core/claude.py` runs headless `claude -p`: notes go in on stdin, `--system-prompt` holds the rules, tools are
-  off (`--tools ""`), it runs from an empty temp cwd, and uses `--json-schema` for decks. On Windows it calls
-  `claude.exe` directly (the npm `.cmd` shim breaks quoting). Tests swap `claude.ask` (study functions look it up
-  at call time).
-- `core/study.py` writes outputs to a visible `study/` folder next to the source. Deck JSON carries per-card `id`
-  and `review` (SM-2 state, `core/srs.py`), and regenerating merges review state by card id.
-- Generation runs as `@work(thread=True)` jobs in `StudyView`, so it never blocks the UI.
+## Today
+- `today/TodayView.tsx` owns the selected day and the calendar mode (day / week / month, FullCalendar).
+  `TaskPanel` (tasks with checklists, drag to reorder, the save queue: one save at a time, each with the previous
+  save's version so quick edits don't 409), `CalendarPanel` (its handle: `newEvent`, `refetch`, called when tasks
+  change), `StocksPanel`, `Greeting` (weather, radar) and `WeatherAnimation`.
+- Stock quotes: Yahoo's unofficial chart endpoint (`core/stocks.py`, isolated so it's easy to replace).
+- Weather: `core/weather.py` (Open-Meteo, plus ipapi.co when no location is set); radar: `core/radar.py`
+  (RainViewer tiles, max zoom 7, over an Esri dark-gray base map). Weather animations: `core/animations.py` looks for
+  the user's files in `<vault>/_animations/`; otherwise `core/builtin_animations.py` draws the scene (Rich markup →
+  `[text, color, bold]` runs via `GET /weather/animation`). README "Weather animations" is the user guide.
+- Calendar sync (read-only): `core/calendar_sync.py` expands the feeds in `_calendar/feeds.json` into
+  `_calendar/_imported/<id>.md`; `.ics` files import as feeds with `Feed.file` (a copy in `_calendar/files/`).
+  `sync_feed` rewrites a cache only when its events changed (this computer's sync time: state.json
+  `calendar_synced`), and `CalendarStore.imported` reads only ids in feeds.json (OneDrive conflict copies would
+  double every event). Class-schedule quirks: a weekly rule's DTSTART on a day not in BYDAY is excluded, and
+  untimed classes are left off and listed (`untimed_in_file`; desktop `UntimedDialog` offers "Add times…").
+  `CalendarStore.replace` never loses an event (one write within a file, else add-then-remove with rollback).
+  **Pending:** two-way sync (OAuth; needs a `uid` on `Event`).
+- Task due dates on the calendar: `TaskStore.open_due()` (deduped across carried copies, cached by mtimes) → red
+  read-only pseudo-events. Canvas items show as `CANVAS_FEED` pseudo-events.
+- Notifications: `core/notify.py` (Windows toast via PowerShell WinRT with the text in an environment variable,
+  macOS osascript, Linux notify-send; never raises) and `core/reminders.py` (pure; sent keys in state.json),
+  checked every 30 s by `api/background.py`. `tests/conftest.py` stubs `notify.send`.
+- Canvas: `core/canvas.py` reads `GET /api/v1/planner/items` (personal token in `~/.selforg/canvas.json`);
+  `<vault>/_canvas/items.json` holds the snapshot and the `added` keys; `apply_items` adds items due within
+  `LEAD_DAYS` to today's list once (`Task.source` = `canvas:<type>-<id>`) and ticks them when submitted.
+  Grades from Canvas: `core/canvas_grades.py` (linked courses in `<vault>/_canvas/grades.json`, backup before apply;
+  Canvas-owned parts are locked: `canvas_grades.save_checked`).
+- Weekly review: `core/weekly.py` → `Reviews/<year>-W<nn> review.md` (button on TaskPanel).
 
-## Calendar views
-- `CalendarPanel` has three modes (day / week / month), saved in state.json. Day and week use
-  `screens/calendar_timegrid.py`: 30-minute rows, overlap clusters split into lanes, fillers that draw hour lines
-  and the now-line. Click = select, double-click = open the day view.
-  Refreshes are serialized with a lock (a day change and a view change can arrive together).
-- After switching views, `_keep_focus` puts focus back inside the Today tab (hidden widgets drop focus onto the tab
-  bar, which would disable Today's keys).
+## Notes
+- `notes/NotesView.tsx` (tree, editor, dialogs) with hooks: `useAutosave` (1 s after typing, on switching notes and
+  on close; conflicts keep both versions), `useRecording`, `useClaudeNotes` (Organize, notes from a recording,
+  Found prompts, study guide update). The editor is CodeMirror 6 (`NoteEditor.tsx`, `livePreview.ts`, `commands.ts`).
+- Recorded notes: `core/transcribe.py` (faster-whisper, local; GPU `large-v3-turbo` float16 with CPU `small` int8
+  fallback; `[mm:ss]` timestamps; ```` ```transcript id=… audio="audio/…webm" ```` blocks). Desktop: `notes/recorder.ts`
+  (MediaRecorder Opus + 16 kHz pieces), `notes/transcriptBlock.ts`. Extra: `pip install -e ".[transcribe]"`. UI tests
+  use Chromium's fake mic plus a fake transcriber.
+- After "Notes with Claude" on a recording: `skills/schedule-finder` (rules.md + found.schema.json, used by
+  `core/schedule_finder.py`) lists things to schedule; `notes/FoundItems.tsx` asks before adding each as a task or
+  event, and warns about similar existing ones (`find_similar`, rechecked via `POST /transcribe/similar`).
+  `POST /transcribe/guide` merges the transcript into the note's study guide in the speaker's words (old guide to
+  `.trash` first; once per transcript per session).
+- Ask (a chat in Notes, `notes/AskPanel.tsx`): `core/ask.py` chunks notes, guides, sheets and Learn material
+  (chunks cached per file by mtime), ranks them with offline BM25 and asks Claude with `prompts/ask_notes.md`;
+  answers cite [n]. Scope = folders (default: the open note's folder); Claude can widen it (`change_search`).
+- Tags: `vault.find_tags`; Export: `core/export.py` (HTML, PDF via headless Edge/Chrome, Word); Syllabus import:
+  `core/syllabus.py` (Claude + JSON schema → a checkable plan → events, meetings, tasks, grade categories).
+
+## Study, Learn, Map, Grades
+- `skills/flashcards`, `skills/cheatsheet`, `skills/schedule-finder`, `skills/research-explorer` are real Claude
+  Code skills; the app uses the **same files** (`core/skills.py`), so change behavior in the skill files.
+  `selforg --install-skills` copies them to `~/.claude/skills/` (an existing folder goes to the Recycle Bin first).
+- `core/study.py` writes outputs to a visible `study/` folder next to the source; deck JSON carries per-card `id`
+  and `review` (SM-2, `core/srs.py`), kept when regenerating. "Notes for Claude" (`with_instructions`) are stored
+  with each output and reopen prefilled.
+- Learn: `core/learn.py` (`Learn/<topic>/path.md`, `chat.md`, materials in `materials/` with text cached in
+  `materials/_text/` by `core/materials.py`).
+- Map: `core/graph.py` (graph + force layout); the 3D view is `core/graph_server.py` + `web/graph3d.html` on
+  127.0.0.1 with its own token. Sample data: `core/sample_data.py` (the user's real vault contains it).
+- Grades: `core/grades.py` (`_grades.json`: weighted categories, drop lowest, terms with `archived`).
+
+## Feed
+`selforg/core/feed/` (`store.py` settings, cache, saved; `sources.py` arXiv, Semantic Scholar, OpenAlex (free key),
+Google News RSS (reputable publishers only), merging, PDF text; `label.py` Claude's tags; `actions.py` refresh,
+Explore, Summarize). Articles are never made up: Claude only labels and summarizes on request. All searches share
+`SEARCH_QUEUE` (one at a time); busy (429) sources retry once; failures are `problems` (hover popup).
+Keywords sync in `<vault>/_feed/feed.json`, saved articles in `_feed/saved.json`; the found-articles cache is per
+computer. Explore = `skills/research-explorer` + Semantic Scholar recommendations. Daily refresh: `feed_stale`.
 
 ## Roadmap
-**Priority (user, 2026-11-20): the desktop app comes first.** Build new features for the desktop app (API +
-`desktop/`). Keep the TUI working (shared `core/`, don't break its tests, keep its saves lossless), but don't
-build TUI UI for new features unless asked.
-
-**In progress: desktop app** (Electron + React + Tailwind, decided 2026-11-17). It's a second
-frontend over the same `core/`, built on the branch `desktop`. Read `docs/desktop-plan.md` (Status and
-"How it fits together") before continuing. Phases 1–4 are done: the API (`selforg/api/`, tests in
-`tests/test_api.py`) and every tab in `desktop/src/` (Playwright tests in `desktop/tests/`). Next: Phase 5
-(settings page, packaging). Desktop commands: in `desktop/`, `npm run dev`, `npm test`, `npm run typecheck`.
-API deps are the `desktop` extra (`pip install -e ".[desktop,dev]"`). New API routes go in
-`selforg/api/routes/`, wrap `core/` without changing it, and need a test in `tests/test_api.py`.
-UI conventions: panel keys go through `handleKeys(e, map)` after an `isTyping(e)` check (it also blocks keys while a
-dialog is open); list rows use `rowCls(selected)`; every action is a `Toolbar` button too; cross-tab jumps use
-`useApp().navigate(...)`. The API keeps one `ctx.tasks` / `ctx.calendar` store (their caches matter).
-**Outside sources are read-only:** every network call is a GET. Subscribed calendars, Canvas items and
-due-date pseudo-events can't be edited (API `_own()` guard). Canvas-synced classes are locked where Canvas owns them
-(`canvas_grades.save_checked`, used by both the API and the TUI's Grades screen).
-
-Steps 1–5 are done (Today, Notes, Study, Learn, Map).
-
-Feed (done 2026-11-23, desktop only, tab 7): `core/feed.py` searches arXiv + Semantic Scholar (no key), OpenAlex
-(free key in `~/.selforg/feed.json`, never in the vault or API responses) and Google News RSS (only publishers on
-`news_sources`). All GETs via `feed.http_get` (tests: `testing.fake_feed_get`). Articles are never made up:
-Claude only labels (`prompts/feed_label.md`: tags + relevant). Keywords/settings sync in `<vault>/_feed/feed.json`,
-saved articles in `_feed/saved.json`; the found-articles cache is per machine (`~/.selforg/feed_items.json`,
-OneDrive conflicts otherwise; saves re-read it so a long refresh can't drop summaries). Summarize is on request
-(`feed.summarize`: page text from the `<webview>` via `executeJavaScript`, else the OA PDF via pypdf, else the
-abstract; `prompts/feed_summary.md`). Explore = `skills/research-explorer` (rules.md + queries.schema.json) +
-S2 recommendations. Busy (429) sources retry once; remaining failures are `problems` (hover popup in the UI).
-Daily refresh in `api/background.py` (`feed_stale`). The `<webview>` is locked down in `electron/main.cjs`
-(no preload/node, http(s) only, permissions denied, pop-ups to the browser).
-
-Recorded notes (done 2026-11-17, desktop only): `core/transcribe.py` (faster-whisper, local; GPU `large-v3-turbo`
-float16 with CPU `small` int8 fallback; pip CUDA DLLs added via `os.add_dll_directory`; `[mm:ss]` timestamps;
-```` ```transcript id=… audio="audio/…webm" ```` blocks). API `selforg/api/routes/transcribe.py`: load job, sessions, raw 16 kHz
-PCM chunks, `/audio` (supports seeking), cleanup job (`prompts/transcript_notes.md`). Desktop: `notes/recorder.ts` (MediaRecorder
-Opus + 16 kHz pieces cut at the quietest point), `notes/transcriptBlock.ts` (insert/append/changeFilter protection),
-the transcript widget in `livePreview.ts`. Extra: `pip install -e ".[transcribe]"`. UI tests use Chromium's fake mic
-plus a fake transcriber (`--fake-network`). **Never read stdin in a thread in the API** (Windows deadlocks native
-imports); the app stops it via `POST /shutdown`, plus `--parent-pid`. Debug: `SELFORG_API_DEBUG=1`
-(+ `SELFORG_API_STACKS=<file>` for thread dumps).
-
-Notes for Claude (done 2026-11-13): `study.make_*(instructions=…)` append "Extra instructions from the student"
-to the system prompt (`with_instructions`); they're stored as deck JSON `instructions`, cheat sheet front matter
-`instructions:` and a guide header `<!-- instructions: … -->`, read back into `StudyItem.extra["instructions"]`.
-Every generate path goes through `GenerateDialog`; Regenerate reopens it prefilled.
-
-Task checklists (done 2026-11-20): `Task.items` (`SubItem`): indented checkboxes under a task in the day file
-(`parse_lines` attaches them; they carry over with the task and don't count in `summary`). Desktop TaskPanel: `l` /
-bullet icon adds items, finished lists fold unless the task is selected, drag to reorder tasks. TaskPanel saves run
-one at a time (`saving` queue), each with the previous save's version, so quick edits don't 409.
-
-Batch done 2026-11-13:
-- Task due dates on the calendar: `TaskStore.open_due()` (deduped across carried copies, cached by mtimes);
-  `CalendarPanel._events_by_day` injects red all-day pseudo-events with `feed=TASK_FEED` (read-only).
-- Notifications: `core/notify.py` (Windows toast via PowerShell WinRT, macOS osascript, Linux notify-send; never
-  raises) and `core/reminders.py` (pure: event lead time, daily tasks summary, Sunday weekly-review nudge; sent keys
-  in state.json). The app checks every 30 s (`SelfOrgApp.check_reminders`). `tests/conftest.py` stubs
-  `notify.send` and `state.STATE_PATH` for every test.
-- Weekly review: `core/weekly.py` (`gather` facts → Claude with `prompts/weekly_review.md` → `Reviews/<year>-W<nn> review.md`);
-  the button is on TaskPanel. SRS reviews now store `"last"` (review date).
-- Tags: `vault.find_tags` / `Vault.tags()`; live-preview chips; `screens/tags.py` (TagsDialog); Map `tag` nodes
-  and edges with a toggle (2D `t`, 3D button).
-- Export: `core/export.py` (markdown-it → HTML; HTML → PDF via headless Edge/Chrome; markdown-it tokens →
-  python-docx). The UI is `screens/export_dialog.py`.
-- Grades: `core/grades.py` (`_grades.json`; weighted categories, drop lowest, current %, needed on the rest) and
-  `screens/grades.py` (tab 7, `FormDialog`). Terms (2026-11-20): each `Course` has `term` + `archived`
-  (still a plain list in `_grades.json`, no separate term list); `current_term()` is where new classes go
-  (Canvas/syllabus imports too); names are unique across terms (`check_names`, the matching key); archived
-  classes skip Canvas `sync_linked` and the weekly review. Desktop groups them in folding term groups.
-- Syllabus import: `core/syllabus.py` (Claude + JSON schema → Plan of checkable Items → `apply` creates events,
-  weekly meetings, tasks 3 days before due, grade categories and a summary note; skips duplicates) and
-  `screens/syllabus.py` (FilePickerDialog → SyllabusReviewDialog with a SelectionList).
-
-Canvas (done 2026-11-17): `core/canvas.py` reads `GET /api/v1/planner/items` (personal access token, Link-header
-paging; docs at developerdocs.instructure.com/services/canvas). The URL and token live in `~/.selforg/canvas.json`
-(per machine, **never in the vault**; `tests/conftest.py` redirects `canvas.SETTINGS_PATH`). `<vault>/_canvas/items.json`
-holds the snapshot and the `added` keys. `apply_items` adds unfinished items due within `LEAD_DAYS` to today's list
-once (`Task.source`, serialized as a `canvas:<type>-<id>` token) and ticks them when submitted. `CalendarPanel` shows
-snapshot items as `CANVAS_FEED` pseudo-events and skips the ⚑ entry for tasks with a source. The sync worker,
-the Canvas button and `i`/`o` are in `TaskPanel`, and the window is `screens/canvas.py`. Tests pass a fake `fetch` (or
-monkeypatch `canvas.fetch_json`).
-Grades from Canvas (done 2026-11-17, desktop UI only so far): `core/canvas_grades.py` (assignment groups → `grades`
-categories and scores, linked courses in `<vault>/_canvas/grades.json`, backup before apply). Details are in `docs/desktop-plan.md`.
-
-**Planned: mobile (iPhone)** (decided 2026-11-20, not started): read `docs/mobile-plan.md`. The PC stays the
-server: the same React app gets a phone layout and is reached through Tailscale (`tailscale serve` → HTTPS on
-`*.ts.net` → a fixed 127.0.0.1 port; nothing listens on the LAN). QR pairing gives limited device tokens
-(`~/.selforg/devices.json`). Phase 1: tasks (with checklists) + flashcard review.
-
-Ask tab (done 2026-11-13): `core/ask.py` chunks notes, guides, sheets, Learn paths and Learn material text
-(by heading / slide / page), ranks them with offline BM25, and sends the top chunks (≤ `CONTEXT_CHARS`) to
-`claude -p` with `prompts/ask_notes.md`; answers cite [n]. It skips `Learn/*/chat.md` and saved answers in `Ask/`.
-The UI is `screens/ask.py` (tab key 6). `app.navigate_to(..., line=)` opens notes at the cited spot.
-Desktop (2026-11-20): Ask is not a tab but a chat in Notes (`notes/AskPanel.tsx`: bubble / Ctrl+J, side panel or
-expanded). Scope = folders (default: the open note's folder; state `desktop.ask_scope`). With `folders=`
-`ask.ask` uses a JSON schema (`change_search`, `search_folders`) so Claude can switch the scope; the search then
-reruns once and `Answer.scope` reports it. Without `folders` (the TUI) it's the old plain-text call.
-
-Knowledge web (done 2026-11-10): `core/graph.py` builds the graph (pure data and a force layout), `screens/map.py` and
-`map_canvas.py` draw the 2D Map tab (braille-dot lines, click = select, double-click/Enter = open), and
-`core/graph_server.py` with `web/graph3d.html` serve the 3D view (3d-force-graph from jsdelivr, pinned) on 127.0.0.1
-with a random token. Browser clicks POST /open, which reaches `app.navigate_to(kind, path)`. Sample data:
-`core/sample_data.py` (`--sample-data` / `--remove-sample-data`, tracked in `_sample_data.json`, never overwrites).
-The user's real vault currently contains the sample data.
-
-Learn materials: users can add slides, PDFs and docs per skill (`Learn/<topic>/materials/`, extracted text cached
-in `materials/_text/`). Extraction is in `core/materials.py` (pypdf, python-pptx, python-docx; it keeps
-`--- Slide n ---` / `--- Page n ---` markers). `learn.make_path(files=…)`, `rebuild_path` and `ask_tutor` append
-the materials (budget `MATERIALS_BUDGET`). The UI is `FilePickerDialog` (drag-drop / paste / browse) in `screens/learn.py`.
-
-Learn tab: `core/learn.py` (paths in `Learn/<topic>/path.md`, chat log `chat.md`, `export_skill` writes
-`~/.claude/skills/learn-<slug>/SKILL.md`, which points at the same path.md). UI: `screens/learn.py`.
+- **Next: packaging** (`docs/packaging-plan.md`): installer with a private Python, auto-updates. Remaining
+  security items before 1.0 are in `docs/audit/security-audit.md` (Medium: secrets in the OS keychain, calendar
+  URLs per computer, block Feed downloads, code signing).
+- **Planned: mobile (iPhone)** (`docs/mobile-plan.md`, not started): the PC stays the server, reached through
+  Tailscale; QR pairing gives limited device tokens. Phase 1: tasks (with checklists) + flashcard review.

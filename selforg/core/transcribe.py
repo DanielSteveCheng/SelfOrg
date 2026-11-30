@@ -84,12 +84,12 @@ class Transcriber:
                 self.device, self.name = "cuda", model_name or GPU_MODEL
                 self._warm_up()
                 return
-            except Exception as err:  # noqa: BLE001 - missing CUDA libraries etc.: use the CPU
+            except Exception as err:  # missing CUDA libraries etc.: use the CPU
                 errors.append(f"GPU: {err}")
         try:
             self.model = WhisperModel(model_name or CPU_MODEL, device="cpu", compute_type="int8")
             self.device, self.name = "cpu", model_name or CPU_MODEL
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:  # any failure: report what went wrong on both devices
             raise TranscribeError(f"Couldn't load the speech model: {'; '.join(errors + [str(err)])}") from err
 
     def _warm_up(self) -> None:
@@ -194,7 +194,7 @@ def make_notes(transcript: str, model: str, context: str = "", ask=None) -> str:
     if not transcript.strip():
         raise TranscribeError("The transcript is empty: nothing to clean up yet.")
     stdin = transcript if not context.strip() else f"{transcript}\n\n---\nThe student's own notes so far (for context):\n{context}"
-    result = ask("Turn the lecture transcript on stdin into notes.", stdin=stdin,
+    result = ask("Turn the lecture transcript on stdin into notes.", purpose="transcript-notes", stdin=stdin,
                  system_prompt=PROMPT.read_text(encoding="utf-8"), model=model)
     notes = claude._strip_fences(result.text).strip()
     if not notes:

@@ -1,35 +1,11 @@
-from datetime import datetime
 
 import pytest
 from PIL import Image
 
 from selforg.config import Config, load_config, write_config
-from selforg.core import radar, state, weather
-from selforg.core.weather import Place, Weather
-from selforg.screens.greeting import greeting_for, render_radar, render_weather
-
-
-@pytest.mark.parametrize("hour, expected", [
-    (2, "Burning the midnight oil, Daniel"),
-    (5, "Good morning, Daniel"),
-    (11, "Good morning, Daniel"),
-    (12, "Good afternoon, Daniel"),
-    (17, "Good evening, Daniel"),
-    (22, "Good night, Daniel"),
-])
-def test_greeting_by_hour(hour, expected):
-    assert greeting_for(hour, "Daniel")[0] == expected
-
-
-def test_greeting_without_name():
-    assert greeting_for(9)[0] == "Good morning"
-
-
-def test_render_weather():
-    w = Weather(place="Raleigh, NC", temp=44.2, feels_like=40, code=0, is_day=False,
-                high=70, low=40, rain_chance=10)
-    assert render_weather(w).plain == "☾ 44°F  Clear · feels 40°\nH 70° L 40° · 10% rain\nRaleigh, NC"
-    assert "click to retry" in render_weather(Weather(error="offline")).plain
+from selforg.core import animations as anim
+from selforg.core import state, weather
+from selforg.core.weather import Place
 
 
 def test_weather_parsing(monkeypatch):
@@ -58,17 +34,6 @@ def test_offline_weather_never_raises(monkeypatch):
     assert weather.get_weather("Raleigh").error
 
 
-def test_radar_compose_and_render():
-    base = Image.new("RGB", (64, 40), (40, 40, 40))
-    rain = Image.new("RGBA", (64, 40), (0, 0, 0, 0))
-    rain.paste((0, 200, 0, 255), (0, 0, 8, 8))  # small storm in the corner
-    small = radar.compose(base, rain, 8, 8)
-    assert small.getpixel((0, 0))[1] > 150  # still clearly green after shrinking
-    r = radar.Radar(base, rain, datetime(2026, 11, 10), 35.0, -78.0)
-    text = render_radar(r, 8, 4)
-    assert text.plain.count("▀") == 32 and "rainviewer.com" in r.map_url()
-
-
 def test_state_roundtrip(tmp_path):
     path = tmp_path / "state.json"
     assert state.load_state(path) == {}
@@ -89,7 +54,6 @@ def test_config_roundtrip_and_old_files(tmp_path):
 
 # ---- weather animations -------------------------------------------------------
 
-from selforg.core import animations as anim  # noqa: E402
 
 
 @pytest.mark.parametrize("code, is_day, name", [

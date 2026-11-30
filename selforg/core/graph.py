@@ -72,10 +72,7 @@ class Graph:
                 out.append((e.a, e.kind))
         return out
 
-    def without_folders(self) -> "Graph":
-        return self.without_kinds({"folder"})
-
-    def without_kinds(self, kinds: set[str]) -> "Graph":
+    def without_kinds(self, kinds: set[str]) -> Graph:
         g = Graph({k: n for k, n in self.nodes.items() if n.kind not in kinds})
         g.edges = [e for e in self.edges if e.a in g.nodes and e.b in g.nodes]
         return g

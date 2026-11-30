@@ -86,7 +86,7 @@ class Event:
     def sort_key(self):
         return (self.day, self.start or time.min, self.title.lower())
 
-    def series(self) -> "Event":
+    def series(self) -> Event:
         """The stored repeating event this occurrence came from (or self)."""
         return replace(self, day=self.origin or self.day, origin=None)
 
@@ -118,7 +118,8 @@ class Event:
         return f"{label} until {self.until:%b %d, %Y}" if self.until else label
 
     def to_line(self) -> str:
-        clean = lambda s: s.replace("|", "/").strip()  # noqa: E731
+        def clean(s: str) -> str:
+            return s.replace("|", "/").strip()
         line = f"- {self.day.isoformat()}{_SEP}{self.time_label()}{_SEP}{clean(self.title)}{_SEP}{clean(self.location)}"
         options = []
         if self.repeat:

@@ -9,7 +9,7 @@ lecture recording with live transcripts, and a grade tracker that reads Canvas.
 - **Claude features use your Claude subscription.** They run [Claude Code](https://claude.com/claude-code)
   in the background (`claude -p`), so there's no separate API bill.
 - **How it's built:** an Electron + React window over a local Python engine (`selforg/`). The engine
-  listens only on your own computer. A terminal version of the app still works too (see [Terminal app](#terminal-app)).
+  listens only on your own computer.
 
 > **Status:** in active development. Next: a one-click Windows installer with automatic
 > updates ([plan](docs/packaging-plan.md)), then an iPhone version ([plan](docs/mobile-plan.md)).
@@ -30,7 +30,7 @@ git clone https://github.com/DanielSteveCheng/SelfOrg.git
 cd SelfOrg
 python -m venv .venv
 .venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-pip install -e ".[desktop]"         # add ,transcribe for lecture recording: ".[desktop,transcribe]"
+pip install -e .                    # add [transcribe] for lecture recording: pip install -e ".[transcribe]"
 cd desktop
 npm install
 npm run build
@@ -55,7 +55,7 @@ Your data is in the vault, not the app folder. So on the laptop:
 
 | Synced through the vault | Per computer (`~/.selforg/`) |
 |---|---|
-| Notes, tasks, calendar events and subscriptions, Canvas items, grades, watchlist, study material and **review progress**, Learn paths and chats, recordings, your weather animations | `config.toml` (vault path, name, weather, units, notifications, Claude model), `state.json` (theme, calendar view, radar, Ask's default), `canvas.json` (Canvas address and token) |
+| Notes, tasks, calendar events and subscriptions, Canvas items, grades, watchlist, study material and **review progress**, Learn paths and chats, recordings, your weather animations | `config.toml` (vault path, name, weather, units, notifications, Claude model, tabs turned off), `state.json` (theme, calendar view, radar, Ask's default, Feed view), `canvas.json` (Canvas address and token), `feed.json` (OpenAlex key) and `feed_items.json` (articles the Feed found) |
 
 ---
 
@@ -66,7 +66,7 @@ Plain-letter keys work when you're not typing in a box; press `Esc` to leave a b
 
 | Key | |
 |---|---|
-| `1`–`7` | Tabs: **Today**, **Notes**, **Study**, **Learn**, **Map**, **Grades**, **Feed** |
+| `1`–`7` | Tabs: **Today**, **Notes**, **Study**, **Learn**, **Map**, **Grades**, **Feed** (numbered in order among the tabs you have on) |
 | `Ctrl+,` or **⚙** | Settings |
 | **A− / A+**, **☾ / ☀** | Text size, dark / light (top right) |
 
@@ -335,7 +335,7 @@ Research papers and news about your keywords. The article is on the left; the li
 
 | Section | What's there |
 |---|---|
-| General | theme, accent color, text size, corner roundness, fonts; Claude model (Sonnet / Opus / Haiku); notifications; where your vault and settings file are |
+| General | **tabs and features** (turn off tabs you don't use, or Canvas, on this computer; nothing is deleted); theme, accent color, text size, corner roundness, fonts; Claude model (Sonnet / Opus / Haiku); notifications; where your vault and settings file are |
 | Today | your name, weather location / units / refresh, Fidelity import, stock refresh, calendars, Canvas |
 | Notes | live preview, Ask's default search, the speech-to-text model |
 | Study & Learn | Claude model; install the skills into Claude Code |
@@ -434,7 +434,7 @@ After editing `skills/`, reinstall the skills (Settings → Study & Learn) so Cl
 cd SelfOrg
 git pull
 .venv\Scripts\Activate.ps1
-pip install -e ".[desktop]"     # (add ,transcribe if you use it) safe to always run
+pip install -e .                # (".[transcribe]" if you use recording) safe to always run
 cd desktop
 npm install
 npm run build
@@ -445,22 +445,13 @@ updates itself is planned: see [docs/packaging-plan.md](docs/packaging-plan.md).
 
 ---
 
-## Terminal app
-
-The original terminal (Textual) version still works on the same vault and settings: `selforg` with the
-venv active (`selforg --vault <path>`, `--dev`, `--config`, `--install-skills`). It has the same tabs
-(plus Ask as its own tab, key `6`, and Grades on `7`) with mostly the same keys, but new features are
-built for the desktop app first, so some (checklist editing, Settings, Fidelity import, recording,
-Canvas grades) are desktop-only. Use `Ctrl+P` for its command palette and theme, and `Ctrl+Q` to quit.
-
----
-
 ## Development
 
 ```powershell
-pip install -e ".[desktop,dev]"
-pytest                               # engine, API and terminal-app tests
-cd desktop; npm run typecheck; npm test   # desktop UI tests (Playwright, real app, fake network)
+pip install --require-hashes -r requirements/dev.lock   # exact, checked versions (or: pip install -e ".[dev]")
+pip install --no-deps -e .
+pytest                               # engine and API tests, plus the lint rules
+cd desktop; npm run typecheck; npm test   # lint, then the UI tests (Playwright, real app, fake network)
 ```
 
 | Path | Contents |
@@ -468,9 +459,12 @@ cd desktop; npm run typecheck; npm test   # desktop UI tests (Playwright, real a
 | `selforg/core/` | all the logic, no UI: tasks, events, notes, study, grades, Canvas, weather… |
 | `selforg/api/` | the local FastAPI engine the desktop app talks to (`routes/` per area) |
 | `desktop/` | Electron (`electron/`) + React / Tailwind UI (`src/`, one folder per tab) + tests |
-| `selforg/screens/`, `selforg/app.py` | the terminal app |
+| `selforg/cli.py` | `selforg --install-skills`, `--sample-data`, `--remove-sample-data`, `--config` |
+| `selforg_fakes/` | stand-ins for the network and Claude, for tests only (never in the installer) |
+| `requirements/` | hash-pinned lockfiles for release builds (see its README) |
+| `scripts/` | project checks, e.g. no lint-silencing comments |
 | `skills/`, `selforg/prompts/` | Claude's instructions |
-| `docs/` | plans: desktop, packaging, mobile |
+| `docs/` | plans (packaging, mobile) and audits |
 | `CLAUDE.md` | conventions for working on the code with Claude Code |
 
 ---
@@ -479,7 +473,7 @@ cd desktop; npm run typecheck; npm test   # desktop UI tests (Playwright, real a
 
 | Problem | Fix |
 |---|---|
-| "SelfOrg couldn't start" | The engine failed. Run `pip install -e ".[desktop]"` in the venv and try again. `npm run dev` shows its error output. |
+| "SelfOrg couldn't start" | The engine failed. Run `pip install -e .` in the venv and try again. `npm run dev` shows its error output. |
 | `npm run dev` opens no window | A terminal set `ELECTRON_RUN_AS_NODE=1` (VS Code does). Run `$env:ELECTRON_RUN_AS_NODE=$null` first. |
 | Claude features say Claude Code wasn't found | Install Claude Code, run `claude` once to log in, restart SelfOrg. |
 | A Claude job failed | The message says why (not logged in, usage limit). Try again later or with a smaller note. |

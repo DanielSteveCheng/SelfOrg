@@ -13,14 +13,13 @@ categories you added yourself stay), and Canvas's current score for comparison.
 
 from __future__ import annotations
 
-import json
 import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from selforg.core import canvas, grades
-from selforg.core.files import atomic_write_json
+from selforg.core.files import atomic_write_json, read_json
 
 LINKS = Path("_canvas") / "grades.json"
 BACKUP = Path("_canvas") / "grades-backup.json"  # _grades.json as it was before the last import
@@ -83,7 +82,7 @@ def parse_course(course: dict, groups: list) -> CanvasCourse:
         points.append(possible)
     if not weighted:  # Canvas weighs by points: each category's share of all the points
         total = sum(points)
-        for cat, p in zip(out.categories, points):
+        for cat, p in zip(out.categories, points, strict=True):
             cat.weight = round(100 * p / total, 2) if total else 0.0
     return out
 
@@ -116,11 +115,8 @@ def fetch_courses(settings: canvas.Settings, only: set[int] | None = None, fetch
 # ---- links (which SelfOrg classes follow which Canvas course) ---------------------------
 
 def load_links(vault_root: Path) -> dict[str, dict]:
-    try:
-        data = json.loads((vault_root / LINKS).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    data = read_json(vault_root / LINKS, {})
+    return data if isinstance(data, dict) else {}
 
 
 def save_links(vault_root: Path, links: dict[str, dict]) -> None:

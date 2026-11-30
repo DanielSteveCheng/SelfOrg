@@ -23,8 +23,8 @@ from datetime import datetime
 from pathlib import Path
 
 from selforg.core import claude, learn
-from selforg.core.vault import Vault
 from selforg.core.files import atomic_write
+from selforg.core.vault import Vault
 
 PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "ask_notes.md"
 CHUNK_CHARS = 1200
@@ -36,9 +36,7 @@ ASK_DIR = "Ask"  # where saved answers go
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)")
 _MARKER_RE = re.compile(r"^--- (Slide|Page) (\d+) ---$")
-STOPWORDS = set("""a an and are as at be but by can do does for from has have how i in is it its of on or
-that the their them then there these they this to was what when where which who why will with you your
-about into than also not no yes if so we our us me my more most some any all each just only very""".split())
+STOPWORDS = set(["a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do", "does", "for", "from", "has", "have", "how", "i", "in", "is", "it", "its", "of", "on", "or", "that", "the", "their", "them", "then", "there", "these", "they", "this", "to", "was", "what", "when", "where", "which", "who", "why", "will", "with", "you", "your", "about", "into", "than", "also", "not", "no", "yes", "if", "so", "we", "our", "us", "me", "my", "more", "most", "some", "any", "all", "each", "just", "only", "very"])
 
 
 @dataclass
@@ -125,6 +123,26 @@ def _scopes(vault: Vault, scope) -> list[Path]:
     return [] if vault.root.resolve() in out else out
 
 
+# A note's chunks, kept until the file changes: every question searches the whole vault, and
+# re-reading and re-tokenizing thousands of unchanged notes each time is the slow part.
+_note_cache: dict[Path, tuple[float, list[tuple[int, str, str, Counter]]]] = {}
+
+
+def _note_parts(path: Path) -> list[tuple[int, str, str, Counter]]:
+    """(line, heading, text, token counts) for each chunk of a note; [] if it can't be read."""
+    try:
+        mtime = path.stat().st_mtime
+        cached = _note_cache.get(path)
+        if cached and cached[0] == mtime:
+            return cached[1]
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    parts = [(line, heading, body, Counter(tokenize(heading + " " + body))) for line, heading, body in _chunk_markdown(text)]
+    _note_cache[path] = (mtime, parts)
+    return parts
+
+
 def build_chunks(vault: Vault, scope: Path | list[Path] | None = None) -> list[Chunk]:
     """Everything searchable in the vault (or under the scope's folders)."""
     root = vault.root
@@ -149,12 +167,8 @@ def build_chunks(vault: Vault, scope: Path | list[Path] | None = None) -> list[C
         kind = "learn" if rel_parts[0] == learn.LEARN_DIR else (
             "guide" if path.stem.endswith(" - study guide") else
             "sheet" if path.stem.endswith(" - cheat sheet") else "note")
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for line, heading, body in _chunk_markdown(text):
-            add(path, heading, line, body, kind)
+        for line, heading, body, tokens in _note_parts(path):
+            chunks.append(Chunk(len(chunks), path, vault.rel(path), heading, line, body, kind, tokens))
 
     for topic in learn.list_topics(root):
         # a topic's materials count when the scope covers the topic (or is inside it)
@@ -267,7 +281,7 @@ def ask(vault: Vault, question: str, history: list[tuple[str, str]] | None = Non
             stdin += (f"Searched now: {now}\nTheir folders:\n"
                       + "\n".join(f"- {f}" for f in folders[:MAX_FOLDERS_LISTED]) + "\n\n")
         stdin += (f"Conversation so far:\n{convo}\n\n" if convo else "") + f"Question: {question}"
-        result = ask_fn("Answer the question on stdin using only the sources.", stdin=stdin,
+        result = ask_fn("Answer the question on stdin using only the sources.", purpose="ask", stdin=stdin,
                         system_prompt=system + (SCOPE_RULES if may_change else ""), model=model,
                         **({"json_schema": SCOPE_SCHEMA} if may_change else {}))
         data = result.structured if isinstance(result.structured, dict) else None

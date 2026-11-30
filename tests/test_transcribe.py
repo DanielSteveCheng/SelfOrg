@@ -42,7 +42,7 @@ def test_pcm_conversion():
 def test_make_notes_uses_the_prompt_and_context():
     seen = {}
 
-    def ask(prompt, *, stdin, system_prompt, model):
+    def ask(prompt, *, stdin, system_prompt, model, **_):
         seen.update(stdin=stdin, system=system_prompt)
         return ClaudeResult("```markdown\n## Cells\n- **Mitochondria** make energy [00:05]\n```")
 
@@ -58,7 +58,9 @@ def test_make_notes_uses_the_prompt_and_context():
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from selforg.api import create_app, testing
+
+    import selforg_fakes as testing
+    from selforg.api import create_app
     from selforg.config import Config
     monkeypatch.setattr(transcribe, "available", lambda: True)
     monkeypatch.setattr(transcribe, "load_model", lambda name="": testing._set_fake())

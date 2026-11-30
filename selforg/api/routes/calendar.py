@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from selforg.api.context import Context, get_ctx
-from selforg.api.convert import (CANVAS_FEED, TASK_FEED, event_from_json, event_to_json, iso, parse_day)
+from selforg.api.convert import CANVAS_FEED, TASK_FEED, event_from_json, event_to_json, iso, parse_day
 from selforg.core import calendar_sync, canvas
 from selforg.core.events import EVENT_COLORS, REPEATS, Event, EventError, make_event
 
@@ -71,7 +71,7 @@ def events_between(ctx: Context, first: date, last: date) -> list[dict]:
                 if not task.source:  # Canvas tasks show as their Canvas entry below
                     out.append(event_to_json(Event(due, f"⚑ Due: {task.text}", color="red", feed=TASK_FEED),
                                              task=task.text))
-    for item in canvas.load_snapshot(root).items:
+    for item in (canvas.load_snapshot(root).items if ctx.config.is_on("canvas") else []):
         if (day := item.due_day) and first <= day <= last:
             dt = item.due_dt
             clock = f" · {dt:%I:%M %p}".replace(" 0", " ") if (dt.hour, dt.minute) != (0, 0) else ""
@@ -160,10 +160,7 @@ def _feed_json(root, feed: calendar_sync.Feed) -> dict:
     synced, count = calendar_sync.last_synced(root, feed.id)
     untimed = []
     if feed.file:  # enrolled classes with no set time (left off the calendar; you add their times)
-        try:
-            untimed = [asdict(u) for u in calendar_sync.untimed_classes((root / feed.file).read_bytes())]
-        except OSError:
-            pass
+        untimed = [asdict(u) for u in calendar_sync.untimed_in_file(root / feed.file)]
     return {"id": feed.id, "name": feed.name, "url": feed.url, "color": feed.color,
             "enabled": feed.enabled, "synced": iso(synced), "events": count,
             "file": feed.file,  # "" = a subscription; else an imported .ics kept in the vault

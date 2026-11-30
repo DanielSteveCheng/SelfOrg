@@ -11,9 +11,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from selforg.api.context import Context, require_token
-from selforg.api.routes import calendar, feed as feed_routes, insights, learn, notes, study, system, tasks, today, transcribe as transcribe_routes
+from selforg.api.routes import calendar, insights, learn, notes, study, system, tasks, today
+from selforg.api.routes import feed as feed_routes
+from selforg.api.routes import transcribe as transcribe_routes
 from selforg.config import Config
-from selforg.core import calendar_sync, canvas, claude, events, feed, files, export, grades, materials, syllabus, transcribe, vault
+from selforg.core import (
+    calendar_sync,
+    canvas,
+    claude,
+    events,
+    export,
+    feed,
+    files,
+    grades,
+    materials,
+    net,
+    syllabus,
+    transcribe,
+    vault,
+)
 from selforg.core import learn as learn_core
 from selforg.core import study as study_core
 
@@ -58,6 +74,8 @@ def create_app(config: Config, token: str | None = None, *, background: bool = F
     async def os_error(request: Request, err: Exception) -> JSONResponse:
         if isinstance(err, files.FileBusyError):  # OneDrive held the file through every retry
             return JSONResponse({"detail": str(err)}, status_code=503)
+        if isinstance(err, net.HttpError):  # an outside service (weather, a calendar...) failed
+            return JSONResponse({"detail": f"Couldn't reach the service: {err}"}, status_code=502)
         return JSONResponse({"detail": f"File error: {err}"}, status_code=500)
 
     for error in USER_ERRORS:

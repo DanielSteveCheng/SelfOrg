@@ -1,5 +1,6 @@
-"""Offline stand-ins for the network and Claude, for UI tests (python -m selforg.api --fake-network).
-Never used in normal runs."""
+"""Offline stand-ins for the network, Claude and speech-to-text, for tests and UI tests
+(`python -m selforg.api --fake-network`). Kept outside the `selforg` package: the installer never
+ships it, so an installed app can't be switched to fake data."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ def install() -> None:
     install_claude()
     install_transcriber()
     canvas.fetch_json = fake_canvas
-    feed.http_get = fake_feed_get
+    feed.sources.http_get = fake_feed_get  # (patched where the searches look it up)
     weather.get_weather = lambda location, unit="fahrenheit": weather.Weather(
         place="Testville", temp=61, feels_like=60, code=2, high=66, low=48, rain_chance=10, unit="F",
         lat=35.78, lon=-78.64)
@@ -26,30 +27,32 @@ def install() -> None:
         Image.new("RGBA", (span_px, int(span_px / aspect)), (0, 0, 0, 0)), datetime.now(), lat, lon)
 
 
-def fake_claude(prompt: str, *, stdin: str, system_prompt: str, model: str = "sonnet", json_schema=None, **_):
-    """Instant, fixed answers: a 2-card deck for schemas, otherwise a small Markdown note."""
-    if json_schema is not None and "change_search" in json_schema.get("properties", {}):  # Ask
+def fake_claude(prompt: str, *, stdin: str, system_prompt: str, model: str = "sonnet", json_schema=None,
+                purpose: str = "", **_):
+    """Instant, fixed answers, chosen by `purpose` (which feature is asking); otherwise a 2-card deck
+    for a JSON schema, or a small Markdown note."""
+    if purpose == "ask" and json_schema is not None:  # Ask in the desktop app (it may change the search)
         if "search everything" in stdin.rsplit("Question:", 1)[-1].lower():  # the student asks to widen it
             return claude.ClaudeResult("", structured={"answer": "Searching everything.", "change_search": True,
                                                        "search_folders": []})
         return claude.ClaudeResult("", structured={"answer": "From your notes: a **tidy** point [1].",
                                                    "change_search": False})
-    if json_schema is not None and "labels" in json_schema.get("properties", {}):  # feed labels
+    if purpose == "feed-label":
         return claude.ClaudeResult("", structured=fake_feed_labels(stdin))
-    if json_schema is not None and "queries" in json_schema.get("properties", {}):  # research explorer
+    if purpose == "feed-explore":  # the research-explorer skill
         return claude.ClaudeResult("", structured={"topic": "QEC decoders", "queries": ["surface code decoder"],
                                                    "news": False})
-    if json_schema is not None and "items" in json_schema.get("properties", {}):  # schedule finder
+    if purpose == "schedule-finder":
         return claude.ClaudeResult("", structured={"items": [
             {"title": "Problem Set 4", "kind": "assignment", "date": "2026-12-04", "start": "23:59", "end": "",
              "location": "", "detail": "Chapters 3 and 4", "quote": "problem set four is due Friday at midnight",
              "time": "[00:00]"},
             {"title": "Office hours", "kind": "office_hours", "date": "", "start": "", "end": "", "location": "Room 210",
              "detail": "", "quote": "come to office hours if you're stuck", "time": "[00:00]"}]})
-    if prompt == "Summarize the article on stdin.":  # feed summary: says how much text it got
+    if purpose == "feed-summary":  # says how much text it got
         words = len(stdin.split())
         return claude.ClaudeResult(f"A summary from {words} words.\n\n**Key points**\n- First point\n")
-    if "study guide up to date" in system_prompt:  # a study guide from a transcript
+    if purpose == "transcript-guide":
         return claude.ClaudeResult("# Lecture — Study Guide\n\n## Topic\n- **Term**: as said [00:00]\n")
     if json_schema is not None:
         return claude.ClaudeResult("", structured={"title": "Test deck", "cards": [

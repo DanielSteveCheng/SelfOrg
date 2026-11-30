@@ -11,12 +11,11 @@ there's no separate list to keep in sync; archiving a term archives each of its 
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 
-from selforg.core.files import atomic_write_json
+from selforg.core.files import atomic_write_json, read_json
 
 GRADES_FILE = "_grades.json"
 # Default US letter scale: minimum percentage for each letter.
@@ -153,10 +152,7 @@ def explain(course: Course) -> list[str]:
 # ---- storage ----------------------------------------------------------------------
 
 def load(vault_root: Path) -> list[Course]:
-    try:
-        raw = json.loads((vault_root / GRADES_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    raw = read_json(vault_root / GRADES_FILE, [])
     courses = []
     for c in raw if isinstance(raw, list) else []:
         try:

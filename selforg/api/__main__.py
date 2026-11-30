@@ -36,22 +36,18 @@ def main() -> None:
     import uvicorn
 
     from selforg.api.app import create_app
-    from selforg.config import CONFIG_PATH, load_config
-    from selforg.core import canvas, feed, state
+    from selforg.config import config_path as default_config_path
+    from selforg.config import load_config
+    from selforg.core import local
 
-    # SELFORG_HOME replaces ~/.selforg (config.toml, state.json, canvas.json), so UI tests never
-    # touch this computer's real settings.
-    config_path = CONFIG_PATH
+    # SELFORG_HOME replaces ~/.selforg (config.toml, state.json, canvas.json, the Feed's files), so
+    # UI tests never touch this computer's real settings.
     if home := os.environ.get("SELFORG_HOME"):
-        home_dir = Path(home)
-        config_path = home_dir / "config.toml"
-        state.STATE_PATH = home_dir / "state.json"
-        canvas.SETTINGS_PATH = home_dir / "canvas.json"
-        feed.SETTINGS_PATH = home_dir / "feed.json"
-        feed.CACHE_PATH = home_dir / "feed_items.json"
+        local.use_home(home)
+    config_path = default_config_path()
     if args.fake_network:
-        from selforg.api import testing
-        testing.install()
+        import selforg_fakes  # (a checkout only: never shipped in the installer)
+        selforg_fakes.install()
 
     config = load_config(config_path)
     if args.vault:
@@ -64,11 +60,15 @@ def main() -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", args.port))  # this computer only
+    # Listen before announcing the port: the app connects as soon as it reads SELFORG_API_READY,
+    # and connections that arrive before uvicorn has started wait in this queue instead of being
+    # refused ("Can't reach the SelfOrg engine").
+    sock.listen(128)
     debug = bool(os.environ.get("SELFORG_API_DEBUG"))  # request log on stderr, for debugging
     if debug and (dump := os.environ.get("SELFORG_API_STACKS")):  # every thread's stack after N s (hangs)
         import faulthandler
-        faulthandler.dump_traceback_later(int(os.environ.get("SELFORG_API_STACKS_AFTER", "25")),
-                                          file=open(dump, "w", encoding="utf-8"))  # noqa: SIM115
+        fd = os.open(dump, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)  # (faulthandler takes a file descriptor)
+        faulthandler.dump_traceback_later(int(os.environ.get("SELFORG_API_STACKS_AFTER", "25")), file=fd)
     server = uvicorn.Server(uvicorn.Config(app, log_level="info" if debug else "warning", access_log=debug))
 
     app.state.shutdown = lambda: setattr(server, "should_exit", True)  # POST /shutdown

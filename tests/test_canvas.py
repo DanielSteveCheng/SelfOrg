@@ -1,7 +1,5 @@
 """Canvas sync: parsing planner items, adding/ticking tasks, settings, and the UI. Never hits the network."""
-import asyncio
-from datetime import date, timedelta, timezone
-from pathlib import Path
+from datetime import date, timedelta, UTC
 
 import pytest
 
@@ -14,7 +12,7 @@ BASE = "https://school.instructure.com"
 
 @pytest.fixture(autouse=True)
 def _utc(monkeypatch):
-    monkeypatch.setattr(canvas, "LOCAL_TZ", timezone.utc)
+    monkeypatch.setattr(canvas, "LOCAL_TZ", UTC)
 
 
 def planner_item(pid, title, due, kind="assignment", course_id=1, subs=None, marked=False, context="Data Structures"):
@@ -134,65 +132,3 @@ def test_sync_errors(tmp_path):
     assert not (tmp_path / canvas.SNAPSHOT).exists()  # a failed sync never writes anything
 
 
-def test_canvas_ui(tmp_path, monkeypatch):
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import radar, stocks, weather
-    from selforg.screens.calendar_feeds import EventInfoDialog
-    from selforg.screens.calendar_panel import CANVAS_FEED, TASK_FEED, CalendarPanel
-    from selforg.screens.canvas import CanvasDialog
-    from selforg.screens.task_panel import TaskPanel
-    from textual.widgets import Button, DataTable, Input
-
-    today = date.today()
-    raw = [planner_item(1, "HW 1", today + timedelta(days=2)),
-           planner_item(2, "Essay", today + timedelta(days=3), subs={"submitted": True})]
-    monkeypatch.setattr(canvas, "fetch_json", fake_fetch({"/api/v1/planner/items": [raw],
-                                                          "/api/v1/courses": [[{"id": 1, "course_code": "CS 201"}]]}))
-    monkeypatch.setattr(canvas, "LOCAL_TZ", None)
-    from tests.test_ui import fake_quote, fake_radar
-    from selforg.core.weather import Weather
-    monkeypatch.setattr(stocks, "fetch_quote", fake_quote)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: Weather(
-        place="Testville", temp=50, code=0, high=60, low=40, rain_chance=5, lat=35.0, lon=-78.0))
-    monkeypatch.setattr(radar, "fetch_radar", fake_radar)
-    opened = []
-    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
-
-    async def run():
-        app = SelfOrgApp(Config(vault=tmp_path / "vault"))
-        async with app.run_test(size=(160, 46)) as pilot:
-            await pilot.pause(0.5)
-            panel = app.query_one(TaskPanel)
-            assert not panel.canvas_syncing and not panel.tasks  # not set up: nothing happens
-            button = next(b for b in app.query(Button) if b.name == "canvas" and b.region.width)
-            await pilot.click(button); await pilot.pause(0.3)
-            assert isinstance(app.screen, CanvasDialog)
-            app.screen.query_one("#cv-url", Input).value = "school.instructure.com"
-            app.screen.query_one("#cv-token", Input).value = "tok"
-            await pilot.click("#save"); await pilot.pause(1.0)
-            assert canvas.load_settings() == canvas.Settings(BASE, "tok")
-            table = app.screen.query_one(DataTable)
-            assert table.row_count == 2
-            table.focus(); table.move_cursor(row=0)
-            await pilot.click("#open"); await pilot.pause()
-            assert opened == [f"{BASE}/courses/1/assignments/1"]
-            await pilot.press("escape"); await pilot.pause(0.3)
-
-            assert [t.text for t in panel.tasks] == ["CS 201: HW 1"]
-            cal = app.query_one(CalendarPanel)
-            by_day = cal._events_by_day([today + timedelta(days=2), today + timedelta(days=3)])
-            hw = by_day[today + timedelta(days=2)]
-            assert [e.feed for e in hw] == [CANVAS_FEED]  # no duplicate ⚑ task entry
-            assert hw[0].title.startswith("◆ CS 201: HW 1")
-            assert by_day[today + timedelta(days=3)][0].title.startswith("✓ CS 201: Essay")
-            assert TASK_FEED not in [e.feed for e in hw]
-            cal._edit(hw[0]); await pilot.pause(0.3)
-            assert isinstance(app.screen, EventInfoDialog)
-            await pilot.click("#open"); await pilot.pause(0.3)
-            assert opened[-1] == f"{BASE}/courses/1/assignments/1"
-
-            panel.query_one("#tasks").focus(); await pilot.press("o"); await pilot.pause()
-            assert len(opened) == 3
-
-    asyncio.run(run())

@@ -12,7 +12,8 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 KEEP = 200  # finished jobs remembered (oldest are forgotten first)
 
@@ -55,7 +56,7 @@ class Jobs:
         try:
             job.result = fn(job)
             job.status = "done"
-        except Exception as err:  # noqa: BLE001 - every failure must reach the UI
+        except Exception as err:  # every failure must reach the UI
             job.error = str(err) or type(err).__name__
             job.status = "error"
             if not isinstance(err, (OSError, RuntimeError, ValueError)):

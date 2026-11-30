@@ -83,6 +83,8 @@ def start_refresh(ctx: Context, keywords: list[str] | None = None):
 
 @router.post("/refresh")
 def refresh(ctx: Context = Depends(get_ctx)) -> dict:
+    if not ctx.config.is_on("feed"):
+        raise HTTPException(400, "The Feed is turned off in Settings → General.")
     if not feed.load_config(ctx.root).keywords:
         raise HTTPException(400, "Add a keyword first.")
     return start_refresh(ctx).to_json()

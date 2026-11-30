@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
 from datetime import date
+from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
@@ -17,8 +22,27 @@ router = APIRouter(prefix="/study", tags=["study"])
 KINDS = ("guide", "cards", "sheet")
 
 
+# Study pages run their own scripts, so they never get the API token. Each item gets its own page
+# address, signed with a secret that's separate from the token: it opens that one page and nothing
+# else (the signature can't be reused for another file or any other route).
+PAGE_ROUTE = "/study/page"
+
+
+def _page_secret(ctx: Context) -> bytes:
+    return ctx.cache.setdefault("study_page_secret", secrets.token_bytes(32))
+
+
+def page_sig(ctx: Context, rel: str) -> str:
+    return hmac.new(_page_secret(ctx), rel.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def page_address(ctx: Context, rel: str) -> str:
+    return f"{PAGE_ROUTE}?path={quote(rel)}&sig={page_sig(ctx, rel)}"
+
+
 def _item_json(ctx: Context, item: study.StudyItem) -> dict:
-    return {"kind": item.kind, "path": ctx.rel(item.path), "abs": str(item.path), "title": item.title,
+    return {"kind": item.kind, "path": ctx.rel(item.path), "page": page_address(ctx, ctx.rel(item.path)),
+            "abs": str(item.path), "title": item.title,
             "source": item.source, "total": item.total, "due": item.due, "new": item.new,
             "html": ctx.rel(item.html) if item.html else None,
             "html_abs": str(item.html) if item.html else None, "extra": item.extra}
@@ -152,28 +176,38 @@ FIT_SCRIPT = """<script>/* SelfOrg preview: fit the page to the window's width *
 </script>"""
 
 
+def _stale(html: Path, skill: str) -> bool:
+    """Missing, or built from an older template (e.g. before a security fix to it)."""
+    try:
+        return html.stat().st_mtime < (skills.skill_dir(skill) / "template.html").stat().st_mtime
+    except OSError:
+        return True
+
+
 def _with_fit(html: str) -> str:
     i = html.lower().rfind("</body>")
     return html[:i] + FIT_SCRIPT + html[i:] if i >= 0 else html + FIT_SCRIPT
 
 
 @router.get("/page", response_class=HTMLResponse)
-def page(path: str, fit: bool = False, ctx: Context = Depends(get_ctx)) -> HTMLResponse:
+def page(path: str, sig: str = "", fit: bool = False, ctx: Context = Depends(get_ctx)) -> HTMLResponse:
     """A study item as a web page, for the in-app preview (and Print / Save as PDF): a deck's or
-    cheat sheet's page (rebuilt if missing), or a guide rendered like Preview. The desktop app
-    loads it in a frame from this server's own address (with ?t=<token>), because the pages run
-    their own scripts and load fonts / math rendering from CDNs."""
+    cheat sheet's page (rebuilt if missing or older than its template), or a guide rendered like
+    Preview. It's opened by the signed address from GET /study/items (no API token: see
+    page_address), because the pages run their own scripts."""
+    if not hmac.compare_digest(sig, page_sig(ctx, path)):
+        raise HTTPException(403, "That page link isn't valid (reopen it from the Study tab)")
     item = ctx.path(path)
     if item.parent.name != study.STUDY_DIR:
         raise HTTPException(400, "Not a study item")
     stem = item.stem
     if item.suffix == ".json" and stem.endswith(study.SUFFIX["cards"]):
         html = item.with_suffix(".html")
-        if not html.exists():
+        if _stale(html, "flashcards"):
             study.rebuild_deck_html(item)
     elif item.suffix == ".md" and stem.endswith(study.SUFFIX["sheet"]):
         html = item.with_suffix(".html")
-        if not html.exists():
+        if _stale(html, "cheatsheet"):
             study.rebuild_cheatsheet(item)
     elif item.suffix == ".md" and stem.endswith(study.SUFFIX["guide"]):
         text = item.read_text(encoding="utf-8", errors="replace")

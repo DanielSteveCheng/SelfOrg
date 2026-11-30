@@ -1,5 +1,8 @@
 # Desktop app plan (Electron + React + Tailwind)
 
+> **Historical (2026-11-28):** the desktop app is now the only app; the Textual terminal app (TUI) this plan
+> mentions was retired, and its code removed. See CLAUDE.md for how things fit together today.
+
 Decided 2026-11-17. Work is on the branch `desktop`.
 
 ## Status (2026-11-17)

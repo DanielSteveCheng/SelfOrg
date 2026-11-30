@@ -1,3 +1,3 @@
-from selforg.app import main
+from selforg.cli import main
 
 main()

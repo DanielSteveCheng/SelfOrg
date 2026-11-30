@@ -1,5 +1,3 @@
-import asyncio
-from pathlib import Path
 
 import pytest
 
@@ -61,39 +59,3 @@ def test_pdf_export(tmp_path):
     assert "Skimming" in PdfReader(str(out)).pages[0].extract_text()
 
 
-def test_export_ui(tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import radar, state, stocks, weather
-    from selforg.screens.export_dialog import ExportDialog
-    from selforg.screens.notes import NotesView
-
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-    opened = []
-    vault = tmp_path / "vault"
-    vault.mkdir()
-    note = vault / "pricing.md"
-    note.write_text(NOTE, encoding="utf-8")
-
-    async def run():
-        app = SelfOrgApp(Config(vault=vault))
-        monkeypatch.setattr(app, "open_url", lambda url, **kw: opened.append(url))
-        async with app.run_test(size=(160, 44)) as pilot:
-            await pilot.press("2"); await pilot.pause()
-            await app.query_one(NotesView).open_note(note); await pilot.pause()
-            await pilot.click(ui.btn(app, "export")); await pilot.pause()
-            assert isinstance(app.screen, ExportDialog)
-            app.screen.query_one("#format").value = "docx"
-            app.screen.query_one("#folder").value = str(tmp_path / "exports")
-            await pilot.click("#go")
-            for _ in range(40):
-                await pilot.pause(0.1)
-                if opened:
-                    break
-            assert (tmp_path / "exports" / "pricing.docx").exists() and opened[0].endswith("pricing.docx")
-
-    asyncio.run(run())

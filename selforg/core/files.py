@@ -58,3 +58,11 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
 
 def atomic_write_json(path: Path, data, *, indent: int = 2) -> None:
     atomic_write(path, json.dumps(data, indent=indent, ensure_ascii=False))
+
+
+def read_json(path: Path, default=None):
+    """A JSON file's contents, or `default` when it's missing, unreadable or not JSON."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default

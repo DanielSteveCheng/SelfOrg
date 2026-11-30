@@ -7,15 +7,13 @@ The watchlist is stored in the vault (<vault>/_watchlist.md) so it syncs too.
 
 from __future__ import annotations
 
-import json
 import re
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-
-from selforg.core.files import atomic_write
 from urllib.parse import quote
+
+from selforg.core import net
+from selforg.core.files import atomic_write
 
 _URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=15m"
 _HEADERS = {"User-Agent": "Mozilla/5.0 (SelfOrg)"}
@@ -75,16 +73,12 @@ def parse_chart(symbol: str, data: dict) -> Quote:
 
 def fetch_quote(symbol: str, timeout: float = 8) -> Quote:
     """Blocking network call — run it in a worker thread."""
-    req = urllib.request.Request(_URL.format(symbol=quote(symbol)), headers=_HEADERS)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return parse_chart(symbol, json.load(resp))
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+        return parse_chart(symbol, net.get_json(_URL.format(symbol=quote(symbol)), timeout=timeout, headers=_HEADERS))
+    except net.HttpError as e:
+        if e.status == 404:
             return Quote(symbol, error="not found")
-        return Quote(symbol, error=f"HTTP {e.code}")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return Quote(symbol, error="offline")
+        return Quote(symbol, error=f"HTTP {e.status}" if e.status else "offline")
     except (ValueError, KeyError):
         return Quote(symbol, error="bad response")
 

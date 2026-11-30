@@ -23,17 +23,14 @@ registrations and isn't implemented; see the README.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
-import urllib.error
-import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-from selforg.core import state
+from selforg.core import net, state
 from selforg.core.events import DEFAULT_COLOR, EVENT_COLORS, Event
-from selforg.core.files import atomic_write, atomic_write_bytes, atomic_write_json
+from selforg.core.files import atomic_write, atomic_write_bytes, atomic_write_json, read_json
 
 FEEDS_FILE = Path("_calendar") / "feeds.json"
 IMPORT_DIR = Path("_calendar") / "_imported"
@@ -66,10 +63,7 @@ class Feed:
 
 def load_feeds(vault_root: Path) -> list[Feed]:
     path = vault_root / FEEDS_FILE
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    raw = read_json(path, [])
     feeds = []
     for item in raw if isinstance(raw, list) else []:
         try:
@@ -173,19 +167,17 @@ def last_synced(vault_root: Path, feed_id: str) -> tuple[datetime | None, int]:
 # ---- download + parse ---------------------------------------------------------------
 
 def fetch_ics(url: str, timeout: float = 20) -> bytes:
-    req = urllib.request.Request(normalize_url(url), headers=_HEADERS)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = resp.read(20 * 1024 * 1024 + 1)
-    except urllib.error.HTTPError as err:
-        if err.code in (401, 403, 404):
-            raise SyncError(f"The calendar link was refused (HTTP {err.code}). It may have been reset; "
+        data = net.get(normalize_url(url), timeout=timeout, headers=_HEADERS, max_bytes=MAX_ICS_BYTES).body
+    except net.HttpError as err:
+        if err.status in (401, 403, 404):
+            raise SyncError(f"The calendar link was refused (HTTP {err.status}). It may have been reset; "
                             "copy the secret iCal address again.") from None
-        raise SyncError(f"The calendar server returned HTTP {err.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as err:
-        raise SyncError(f"Couldn't reach the calendar (offline?): {getattr(err, 'reason', err)}") from None
-    if len(data) > 20 * 1024 * 1024:
-        raise SyncError("That calendar is too large (over 20 MB)")
+        if err.status:
+            raise SyncError(f"The calendar server returned HTTP {err.status}") from None
+        if err.reason:
+            raise SyncError(f"Couldn't reach the calendar (offline?): {err.reason}") from None
+        raise SyncError("That calendar is too large (over 20 MB)") from None
     if b"BEGIN:VCALENDAR" not in data[:2000].upper():
         raise SyncError("That link didn't return a calendar. Use the *iCal / ICS* address, not the web page link.")
     return data
@@ -249,13 +241,30 @@ class Untimed:
     days: list[str]  # weekdays from the rule, e.g. ["MO"] ([] = not said)
 
 
+_untimed_cache: dict[Path, tuple[float, list[Untimed]]] = {}
+
+
+def untimed_in_file(path: Path) -> list[Untimed]:
+    """untimed_classes() of an imported file, re-read only when the file changes."""
+    try:
+        mtime = path.stat().st_mtime
+        cached = _untimed_cache.get(path)
+        if cached and cached[0] == mtime:
+            return cached[1]
+        found = untimed_classes(path.read_bytes())
+    except OSError:
+        return []
+    _untimed_cache[path] = (mtime, found)
+    return found
+
+
 def untimed_classes(ics: bytes) -> list[Untimed]:
     """The classes in a schedule file that have no set time (they're left off the calendar)."""
     import icalendar
 
     try:
         cal = icalendar.Calendar.from_ical(ics)
-    except Exception:  # noqa: BLE001 - parse_events reports bad files
+    except Exception:  # parse_events reports bad files
         return []
     out: list[Untimed] = []
     for ev in cal.walk("VEVENT"):

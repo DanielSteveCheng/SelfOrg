@@ -1,29 +1,25 @@
-"""Small per-computer UI state (e.g. whether the radar is shown).
+"""Small per-computer UI state (e.g. whether the radar is shown): ~/.selforg/state.json.
 
-Stored in ~/.selforg/state.json, separate from config.toml so the app never
-rewrites the settings file you edit by hand.
+Kept apart from config.toml, so the app never rewrites the settings file you edit by hand.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-from selforg.core.files import atomic_write_json
+from selforg.core import local
+from selforg.core.files import atomic_write_json, read_json
 
-STATE_PATH = Path.home() / ".selforg" / "state.json"
+FILE = "state.json"
 
 
 def load_state(path: Path | None = None) -> dict:
-    path = path or STATE_PATH
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    data = read_json(path or local.path(FILE), {})
+    return data if isinstance(data, dict) else {}
 
 
 def save_state(key: str, value, path: Path | None = None) -> None:
-    path = path or STATE_PATH
+    path = path or local.path(FILE)
     state = load_state(path)
     state[key] = value
     atomic_write_json(path, state)

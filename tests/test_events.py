@@ -1,7 +1,6 @@
 import pytest
 
 
-
 def test_edit_never_loses_the_event(tmp_path, monkeypatch):
     """OneDrive can lock a file mid-save ("Access is denied"). An edit is one write within a month,
     and across files it writes the new copy first and takes it back out if the second write fails."""

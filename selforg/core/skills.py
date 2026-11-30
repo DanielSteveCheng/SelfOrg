@@ -50,12 +50,15 @@ def available() -> list[str]:
 
 
 def install(dest: Path = CLAUDE_SKILLS_DIR) -> list[Path]:
-    """Copy every skill folder into Claude Code's user skills folder (overwriting)."""
+    """Copy every skill folder into Claude Code's user skills folder. A folder already there (an
+    older copy, or your own skill with the same name) goes to the Recycle Bin first, never deleted."""
+    from send2trash import send2trash
+
     installed = []
     for name in available():
         target = dest / name
         if target.exists():
-            shutil.rmtree(target)
+            send2trash(str(target))
         shutil.copytree(SKILLS_DIR / name, target, ignore=shutil.ignore_patterns("__pycache__"))
         installed.append(target)
     return installed

@@ -14,11 +14,12 @@ from __future__ import annotations
 import io
 import json
 import math
-import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 
 from PIL import Image, ImageFilter, ImageOps
+
+from selforg.core import net
 
 _HEADERS = {"User-Agent": "SelfOrg radar"}
 _MAPS = "https://api.rainviewer.com/public/weather-maps.json"
@@ -42,9 +43,7 @@ class Radar:
 
 
 def _fetch(url: str, timeout: float = 8) -> bytes:
-    req = urllib.request.Request(url, headers=_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    return net.get(url, timeout=timeout, headers=_HEADERS).body
 
 
 def _world_px(lat: float, lon: float, z: int) -> tuple[float, float]:

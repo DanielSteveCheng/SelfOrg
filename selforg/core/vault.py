@@ -6,15 +6,14 @@ are app-internal (e.g. _tasks, .trash) and hidden from the notes tree.
 
 from __future__ import annotations
 
-import json
 import re
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-
-from selforg.core.files import atomic_write, atomic_write_json
 from urllib.parse import quote
+
+from selforg.core.files import atomic_write, atomic_write_json, read_json
 
 TEXT_EXTS = {".md", ".txt"}
 TRASH = ".trash"
@@ -146,10 +145,8 @@ class Vault:
         return self.root / TRASH
 
     def _trash_index(self) -> dict[str, dict]:
-        try:
-            return json.loads((self.trash_dir / TRASH_INDEX).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        index = read_json(self.trash_dir / TRASH_INDEX, {})
+        return index if isinstance(index, dict) else {}
 
     def _save_trash_index(self, index: dict[str, dict]) -> None:
         atomic_write_json(self.trash_dir / TRASH_INDEX, index, indent=1)

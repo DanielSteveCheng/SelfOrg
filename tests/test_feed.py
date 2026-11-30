@@ -1,19 +1,18 @@
 """The Feed: real articles from search APIs (faked here), merged, labeled by (fake) Claude, cached."""
 
-import json
 from datetime import date, datetime
+
+from pathlib import Path
 
 import pytest
 
-from selforg.api import testing
-from selforg.core import claude, feed
+import selforg_fakes as testing
+from selforg.core import claude, feed, local
 from selforg.core.claude import ClaudeResult
 
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
-    monkeypatch.setattr(feed, "CACHE_PATH", tmp_path / "_state" / "feed_items.json")
-    monkeypatch.setattr(feed, "SETTINGS_PATH", tmp_path / "_state" / "feed.json")
     monkeypatch.setattr(claude, "ask", testing.fake_claude)
     vault = tmp_path / "vault"
     vault.mkdir()
@@ -36,7 +35,7 @@ def test_sources_parse():
     news = feed.search_news("quantum", feed.DEFAULT_SOURCES, get=get)
     assert [(n.title, n.venue) for n in news] == [("Quantum computer corrects its own errors", "Nature")]  # no clickbait
     assert feed.search_news("quantum", [], get=get)[1].venue == "ClickBait Daily"  # an empty list = every publisher
-    assert feed._openalex_abstract({"world": [1], "hello": [0]}) == "hello world"
+    assert feed.sources._openalex_abstract({"world": [1], "hello": [0]}) == "hello world"
 
 
 def test_merge_fills_gaps_from_other_sources():
@@ -47,7 +46,7 @@ def test_merge_fills_gaps_from_other_sources():
     assert qec.source == "arXiv" and qec.cited_by == 12 and qec.abstract.startswith("We demonstrate")
 
 
-def test_refresh_labels_and_caches(setup):
+def test_refresh_labels_and_caches(setup, monkeypatch):
     vault = setup
     out = feed.refresh(vault, "haiku", get=testing.fake_feed_get, pause=no_pause, key="")
     assert out["new"] == 2 and out["checked"] == 3  # the oil paper is found but not relevant
@@ -59,7 +58,7 @@ def test_refresh_labels_and_caches(setup):
     assert not feed.is_stale(cache)
     calls = []
     real = testing.fake_claude
-    feed.claude.ask = lambda *a, **k: calls.append(1) or real(*a, **k)
+    monkeypatch.setattr(claude, "ask", lambda *a, **k: calls.append(1) or real(*a, **k))
     again = feed.refresh(vault, "haiku", get=testing.fake_feed_get, pause=no_pause, key="")
     assert again["new"] == 0 and calls == []  # already-known articles aren't labeled twice
 
@@ -68,7 +67,7 @@ def test_labels_only_use_given_tags(setup, monkeypatch):
     items = [feed.Item(id="a", kind="paper", title="T", url="u", source="arXiv")]
     monkeypatch.setattr(claude, "ask", lambda *a, **k: ClaudeResult("", structured={"labels": [
         {"n": 1, "relevant": True, "tags": ["Made Up", "QEC"]}]}))
-    feed.label(items, ["qec"], "haiku")
+    feed.label_items(items, ["qec"], "haiku")
     assert items[0].tags == ["qec"] and items[0].relevant
 
 
@@ -150,29 +149,50 @@ def test_saved_articles_live_in_the_vault(setup):
     paper = next(i for i in feed.visible(feed.load_cache()) if i.kind == "paper")
     saved = feed.set_saved(setup, paper.id, True)
     assert [i.id for i in saved] == [paper.id] and (setup / "_feed" / "saved.json").exists()
-    feed.CACHE_PATH.unlink()  # the feed cache is gone (another computer, or aged out)...
+    local.path(feed.CACHE_FILE).unlink()  # the feed cache is gone (another computer, or aged out)...
     assert feed.load_saved(setup)[0].title == paper.title  # ...the saved copy stays
     got = feed.summarize(paper.id, "haiku", "", get=testing.fake_feed_get, vault=setup)
     assert feed.load_saved(setup)[0].summary == got.summary  # summaries reach the saved copy
     assert feed.set_saved(setup, paper.id, False) == []
 
 
-def test_searches_wait_their_turn(monkeypatch):
-    """Requests to one service are spaced out, even from two jobs at once."""
+def test_a_second_search_waits_its_turn(setup):
+    """A refresh, a new keyword's search and an Explore never run at the same time."""
     import threading
 
-    clock = {"now": 100.0}
-    monkeypatch.setattr(feed.time, "monotonic", lambda: clock["now"])
-    slept = []
+    done = threading.Event()
+    with feed.SEARCH_QUEUE:  # another search is running
+        t = threading.Thread(target=lambda: (feed.refresh(setup, "haiku", get=testing.fake_feed_get, pause=no_pause,
+                                                          key=""), done.set()))
+        t.start()
+        assert not done.wait(0.3)  # still waiting
+    t.join(5)
+    assert done.is_set()  # ran once the first one finished
 
-    def sleep(s):
-        slept.append(round(s, 2))
-        clock["now"] += s
 
-    monkeypatch.setattr(feed.time, "sleep", sleep)
-    monkeypatch.setattr(feed, "_last_request", {})
-    for _ in range(3):
-        feed._wait_turn("https://api.semanticscholar.org/graph/v1/paper/search?query=x")
-    feed._wait_turn("https://export.arxiv.org/api/query?x")  # another service: no wait
-    assert slept == [1.5, 1.5]
-    assert isinstance(feed.SEARCH_QUEUE, type(threading.Lock()))
+# ---- real responses (recorded once in tests/fixtures/feed, so the parsers are tested on what the
+# services actually send, not only on hand-written fakes) ----------------------------------------
+
+FIXTURES = Path(__file__).parent / "fixtures" / "feed"
+
+
+def test_parses_a_real_arxiv_response():
+    data = (FIXTURES / "arxiv.xml").read_bytes()
+    items = feed.search_arxiv("quantum error correction", get=lambda url, timeout=20: data)
+    assert len(items) == 3
+    for it in items:
+        assert it.title and "\n" not in it.title and it.abstract and it.authors
+        assert it.id.startswith(("arxiv:", "doi:")) and it.url.startswith("https://arxiv.org/abs/")
+        assert it.pdf.startswith("https://arxiv.org/pdf/") and len(it.date) == 10
+
+
+def test_parses_a_real_google_news_response():
+    data = (FIXTURES / "google_news.xml").read_bytes()
+    every = feed.search_news("quantum error correction", [], n=50, get=lambda url, timeout=20: data)
+    assert len(every) == 15
+    for it in every:
+        assert it.title and it.venue and not it.title.endswith(f" - {it.venue}")  # the publisher isn't repeated
+        assert it.url.startswith("https://news.google.com/") and len(it.date) == 10
+    reputable = feed.search_news("quantum error correction", ["nature.com", "phys.org", "quantamagazine.org"], n=50,
+                                 get=lambda url, timeout=20: data)
+    assert len(reputable) < len(every)  # only the listed publishers

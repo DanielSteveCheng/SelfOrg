@@ -14,9 +14,9 @@ from pathlib import Path
 
 from selforg.core import claude, grades, learn, study
 from selforg.core.events import CalendarStore
+from selforg.core.files import atomic_write
 from selforg.core.tasks import TaskStore, parse_line
 from selforg.core.vault import Vault
-from selforg.core.files import atomic_write
 
 PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "weekly_review.md"
 REVIEWS_DIR = "Reviews"
@@ -58,7 +58,7 @@ def gather(vault_root: Path, today: date | None = None) -> Facts:
     f.done = list(done)
     today_path = tasks.path_for(today)
     if today_path.exists():
-        f.open_today = [t.text for t in (parse_line(l) for l in today_path.read_text(encoding="utf-8").splitlines())
+        f.open_today = [t.text for t in (parse_line(line) for line in today_path.read_text(encoding="utf-8").splitlines())
                         if t and not t.done]
     for due, items in sorted(tasks.open_due().items()):
         for t in items:
@@ -138,7 +138,7 @@ def write_review(vault_root: Path, model: str, today: date | None = None, ask=No
     facts = facts_markdown(gather(vault_root, today))
     warning = None
     try:
-        reply = (ask or claude.ask)("Write the weekly review from the facts on stdin.", stdin=facts,
+        reply = (ask or claude.ask)("Write the weekly review from the facts on stdin.", purpose="weekly-review", stdin=facts,
                                     system_prompt=PROMPT.read_text(encoding="utf-8"), model=model).text.strip()
     except (claude.ClaudeError, OSError) as err:
         reply, warning = "", str(err)

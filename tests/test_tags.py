@@ -1,4 +1,3 @@
-import asyncio
 
 from selforg.core import graph
 from selforg.core.vault import Vault, find_tags
@@ -25,32 +24,3 @@ def test_vault_tags_and_graph(tmp_path):
     assert "tag:exam" not in g.without_kinds({"tag"}).nodes
 
 
-def test_tags_dialog_opens_note_at_line(tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import radar, state, stocks, weather
-    from selforg.screens.notes import NotesView
-    from selforg.screens.tags import TaggedNote, TagsDialog
-
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-    v = Vault(tmp_path / "vault")
-    note = v.create_note(v.root, "Bio/cells")
-    note.write_text("# Cells\n\nline two\nmitochondria #exam\n", encoding="utf-8")
-
-    async def run():
-        app = SelfOrgApp(Config(vault=v.root))
-        async with app.run_test(size=(150, 44)) as pilot:
-            await pilot.press("2"); await pilot.pause()
-            await pilot.click(ui.btn(app, "show_tags")); await pilot.pause(0.3)
-            assert isinstance(app.screen, TagsDialog)
-            item = app.screen.query_one(TaggedNote)
-            assert item.path == note and item.line == 3
-            await pilot.double_click(item); await pilot.pause(0.3)
-            nv = app.query_one(NotesView)
-            assert nv.current == note and nv.editor.cursor_location[0] == 3
-
-    asyncio.run(run())

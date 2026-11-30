@@ -75,6 +75,8 @@ def start_canvas_sync(ctx: Context):
 
 @router.post("/canvas/sync")
 def canvas_sync(ctx: Context = Depends(get_ctx)) -> dict:
+    if not ctx.config.is_on("canvas"):
+        raise HTTPException(400, "Canvas is turned off in Settings → General.")
     if not canvas.load_settings().ready:
         raise HTTPException(400, "Canvas isn't set up yet: add your Canvas address and token.")
     return start_canvas_sync(ctx).to_json()

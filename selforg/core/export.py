@@ -68,7 +68,7 @@ def find_browser() -> str | None:
     """Edge or Chrome, used headless to print the HTML to PDF."""
     candidates = []
     if os.name == "nt":
-        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        for base in (os.environ.get("PROGRAMFILES(X86)"), os.environ.get("PROGRAMFILES"), os.environ.get("LOCALAPPDATA")):
             if base:
                 candidates += [Path(base) / "Microsoft/Edge/Application/msedge.exe",
                                Path(base) / "Google/Chrome/Application/chrome.exe"]

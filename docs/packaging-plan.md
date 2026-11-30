@@ -21,7 +21,7 @@ SelfOrg/ (installed per user, %LOCALAPPDATA%\Programs\SelfOrg)
   Python runs `python -m selforg.api` exactly like development, with no hidden-import or freezing
   issues, and it has pip, which the speech-to-text add-on needs. `electron/main.cjs` already takes the
   Python path from one function: when `app.isPackaged`, use `resources/runtime/python.exe`.
-- **Not included:** Textual (the terminal app) and speech-to-text. The NVIDIA libraries alone are about
+- **Not included:** speech-to-text (the terminal app is gone: retired 2026-11-28). The NVIDIA libraries alone are about
   2 GB, which is too big for every install and update.
 - Expected size: roughly 120–180 MB to install. Updates are smaller, because electron-updater
   downloads only the changed blocks.
@@ -71,8 +71,9 @@ Later, a GitHub Actions workflow can do the same on a `v*` tag.
   electron-builder signs during the build.
 
 ## Steps to build it
-1. Split dependencies in `pyproject.toml`: the core and the API in `[project]`, Textual in a `tui` extra.
-   Check that nothing under `selforg/api` or `selforg/core` imports Textual.
+1. ~~Split dependencies in `pyproject.toml`~~ **Done 2026-11-28:** the engine's dependencies are `[project]`,
+   Textual is gone, and `requirements/app.lock` pins exact versions with hashes (install it into the runtime with
+   `pip install --require-hashes --target …`). Electron is on 45.5.0 (supported).
 2. `scripts/build-runtime.ps1` (pinned Python version and checksum).
 3. `main.cjs`: the packaged Python path, the single-instance lock, and `autoUpdater` events → IPC → toast.
 4. `electron-builder` config in `desktop/package.json`:

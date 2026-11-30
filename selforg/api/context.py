@@ -68,6 +68,8 @@ def get_ctx(request: Request) -> Context:
 def require_token(request: Request) -> None:
     """Every route needs the token, as a header (fetch) or ?t= (links opened in a browser)."""
     ctx: Context = request.app.state.ctx
+    if request.url.path == "/study/page":  # checks its own per-page signature instead (routes/study.py)
+        return
     given = request.headers.get(TOKEN_HEADER) or request.query_params.get("t") or ""
     if not secrets.compare_digest(given, ctx.token):
         raise HTTPException(403, "Missing or wrong SelfOrg token")

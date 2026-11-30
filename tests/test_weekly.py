@@ -1,4 +1,3 @@
-import asyncio
 from datetime import date, timedelta
 
 from selforg.core import grades, srs, study, weekly
@@ -41,7 +40,7 @@ def test_write_review_with_and_without_claude(tmp_path):
     setup_vault(tmp_path)
     calls = []
 
-    def fake(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0):
+    def fake(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0, **_):
         calls.append(stdin)
         return ClaudeResult("## How the week went\nGood week.")
 
@@ -56,30 +55,3 @@ def test_write_review_with_and_without_claude(tmp_path):
     assert warning == "usage limit" and "just the numbers" in path.read_text(encoding="utf-8")
 
 
-def test_review_button_opens_note(tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import claude, radar, stocks, weather
-    from selforg.screens.notes import NotesView
-    from textual.widgets import TabbedContent
-
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(claude, "ask", lambda prompt, **kw: ClaudeResult("## How the week went\nSolid."))
-
-    async def run():
-        app = SelfOrgApp(Config(vault=tmp_path / "vault"))
-        async with app.run_test(size=(160, 44)) as pilot:
-            await pilot.pause(0.3)
-            await pilot.click(ui.btn(app, "weekly_review"))
-            for _ in range(40):
-                await pilot.pause(0.1)
-                if app.query_one(TabbedContent).active == "notes":
-                    break
-            await pilot.pause(0.3)
-            current = app.query_one(NotesView).current
-            assert current and current.parent.name == "Reviews" and "Solid." in current.read_text(encoding="utf-8")
-
-    asyncio.run(run())

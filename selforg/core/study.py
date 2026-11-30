@@ -18,11 +18,11 @@ import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 
 from selforg.core import claude, skills, srs
-from selforg.core.vault import TEXT_EXTS, Vault, is_hidden
 from selforg.core.files import atomic_write
+from selforg.core.vault import TEXT_EXTS, Vault, is_hidden
 
 STUDY_DIR = "study"
 MAX_SOURCE_CHARS = 150_000
@@ -121,7 +121,7 @@ def make_guide(vault: Vault, target: Path, model: str, ask: Ask | None = None,
     ask = ask or claude.ask  # looked up at call time so tests can swap it
     notes, _, truncated = gather(vault, target)
     system = with_instructions((PROMPTS_DIR / "study_guide.md").read_text(encoding="utf-8"), instructions)
-    result = ask("Write the study guide for the notes on stdin.", stdin=notes, system_prompt=system, model=model)
+    result = ask("Write the study guide for the notes on stdin.", purpose="study-guide", stdin=notes, system_prompt=system, model=model)
     body = result.text.strip()
     if not body:
         raise StudyError("Claude returned an empty study guide")
@@ -156,7 +156,7 @@ def add_transcript_to_guide(vault: Vault, note: Path, transcript: str, model: st
     if body:
         stdin += f"\n===== Current study guide =====\n{body}\n"
     system = with_instructions((PROMPTS_DIR / "transcript_guide.md").read_text(encoding="utf-8"), instructions)
-    result = ask("Update the study guide with the lecture transcript on stdin.", stdin=stdin,
+    result = ask("Update the study guide with the lecture transcript on stdin.", purpose="transcript-guide", stdin=stdin,
                  system_prompt=system, model=model)
     new = claude._strip_fences(result.text).strip()
     if not new:
@@ -179,7 +179,7 @@ def organize_note(text: str, model: str, ask: Ask | None = None) -> str:
     if len(text) > MAX_SOURCE_CHARS:
         raise StudyError("This note is too long to organize in one go. Split it into smaller notes first.")
     system = (PROMPTS_DIR / "organize_note.md").read_text(encoding="utf-8")
-    result = ask("Reorganize the note on stdin.", stdin=text, system_prompt=system, model=model)
+    result = ask("Reorganize the note on stdin.", purpose="organize", stdin=text, system_prompt=system, model=model)
     organized = claude._strip_fences(result.text)
     if not organized.strip():
         raise StudyError("Claude returned an empty note. Try again.")
@@ -199,7 +199,7 @@ def make_flashcards(vault: Vault, target: Path, model: str, ask: Ask | None = No
     schema = json.loads(skills.read("flashcards", "deck.schema.json"))
     schema.pop("$schema", None)
     system = with_instructions(skills.read("flashcards", "card-rules.md"), instructions)
-    result = ask("Make the flashcard deck for the notes on stdin.", stdin=notes, system_prompt=system,
+    result = ask("Make the flashcard deck for the notes on stdin.", purpose="flashcards", stdin=notes, system_prompt=system,
                  model=model, json_schema=schema)
     builder = skills.build_deck()
     try:
@@ -276,7 +276,7 @@ def make_cheatsheet(vault: Vault, target: Path, model: str, fmt: str = "letter",
         "Output only the cheat sheet markup, with no preamble or closing remarks.",
     ])
     system = with_instructions(system, instructions)
-    result = ask("Write the cheat sheet for the notes on stdin.", stdin=notes, system_prompt=system, model=model)
+    result = ask("Write the cheat sheet for the notes on stdin.", purpose="cheatsheet", stdin=notes, system_prompt=system, model=model)
     markup = claude._strip_fences(result.text)
     if not markup.lstrip().startswith("---"):
         markup = f"---\ntitle: {target.stem}\nformat: {fmt}\nsides: {sides}\n---\n{markup}"

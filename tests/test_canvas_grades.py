@@ -1,6 +1,5 @@
 """Grades from Canvas (core/canvas_grades.py). Canvas is always a fake `fetch`."""
 
-import json
 from datetime import datetime
 
 import pytest
