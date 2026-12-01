@@ -1,6 +1,12 @@
 # Packaging plan: a Windows installer with automatic updates
 
-Status: planned 2026-11-20, not started. This is Phase 5 part 2 of `docs/desktop-plan.md`.
+Status: planned 2026-11-20; **built 2026-12-01** (steps 1–4, 6–8 below), nothing published yet. Left: the
+speech-to-text add-on installer (step 5), an app icon, and the first release. This is Phase 5 part 2 of
+`docs/desktop-plan.md`.
+
+**Decisions (2026-12-01):** releases are published on the main repo (`DanielSteveCheng/SelfOrg`, to be made
+public), not a separate releases repo. The icon is yours to provide (`desktop/build/icon.png`, 256×256 or
+larger; Electron's default until then). Python is 3.12.10 (3.12's last release with Windows binaries).
 
 ## Goal
 Install SelfOrg from one `SelfOrg-Setup-x.y.z.exe`: no Git, no Python, no Node on the computer.
@@ -25,8 +31,12 @@ SelfOrg/ (installed per user, %LOCALAPPDATA%\Programs\SelfOrg)
   2 GB, which is too big for every install and update.
 - Expected size: roughly 120–180 MB to install. Updates are smaller, because electron-updater
   downloads only the changed blocks.
-- Unchanged: settings stay in `~/.selforg`, and the vault stays in OneDrive. Uninstalling never
-  touches either.
+- Unchanged: settings stay in `~/.selforg`, and the vault stays wherever the user chose on first
+  start. Uninstalling never touches either.
+- **As built:** `desktop/build/runtime/` (python.exe + `site-packages/`) and `desktop/build/engine/` (`selforg/`,
+  `skills/`: the engine runs from source, found through the `python312._pth` file) ship as
+  `resources/runtime` and `resources/engine`. The page loads from `app://selforg/` (not `file://`). Installer
+  ≈147 MB (Electron ≈240 MB unpacked, the runtime 92 MB).
 
 ## Speech-to-text as an add-on
 Settings → Notes → Recording: **Install speech-to-text**. It offers about 150 MB for CPU only, or
@@ -71,21 +81,24 @@ Later, a GitHub Actions workflow can do the same on a `v*` tag.
   electron-builder signs during the build.
 
 ## Steps to build it
-1. ~~Split dependencies in `pyproject.toml`~~ **Done 2026-11-28:** the engine's dependencies are `[project]`,
+1. **Done.** ~~Split dependencies in `pyproject.toml`~~ **Done 2026-11-28:** the engine's dependencies are `[project]`,
    Textual is gone, and `requirements/app.lock` pins exact versions with hashes (install it into the runtime with
    `pip install --require-hashes --target …`). Electron is on 45.5.0 (supported).
-2. `scripts/build-runtime.ps1` (pinned Python version and checksum).
-3. `main.cjs`: the packaged Python path, the single-instance lock, and `autoUpdater` events → IPC → toast.
-4. `electron-builder` config in `desktop/package.json`:
+2. **Done:** `scripts/build-runtime.ps1` (Python 3.12.10 embeddable, SHA-256 pinned; `npm run build:runtime`).
+3. **Done:** `main.cjs`: the packaged paths, the single-instance lock, `app://`, and the updater (`update-*` IPC →
+   `src/updates.ts` → a toast with **Restart now**, and Settings → General → About & updates).
+4. **Done:** `electron-builder` config in `desktop/package.json` (`npm run dist`):
    - `appId` `com.selforg.app`, an icon;
    - NSIS per-user install, with Start menu and desktop shortcuts;
    - `extraResources: runtime/`;
    - `publish: { provider: github, owner, repo: "SelfOrg-releases" }`.
-5. Settings: About & updates, and the speech-to-text add-on installer.
-6. A test: install the built `.exe` into a temporary folder in CI-like conditions, launch it, check
-   `/health`, and uninstall.
-7. README: "Install" becomes "download the latest installer". The Git setup moves under Development.
-8. Security items left for packaging (`docs/audit/security-audit-report.md`):
+5. Settings: ~~About & updates~~ (done), and the speech-to-text add-on installer (**not started**; the
+   runtime has no pip yet: add it then).
+6. **Done (unpacked):** `npm run test:packaged` starts `release/win-unpacked` with no Python on PATH and checks
+   `app://`, a task round trip and the version. Not yet: running the `.exe` installer itself in a throwaway
+   Windows account or VM (it installs for the current user and adds shortcuts).
+7. **Done:** README Install / Updating / Development.
+8. **Done** (except M4): security items left for packaging (`docs/audit/security-audit-report.md`):
    - **L4:** serve the page from an `app://` scheme instead of `file://`, then drop `"null"` from
      `api/app.py: ALLOWED_ORIGINS`.
    - Run `npm audit` and `pip-audit -r requirements/app.lock` in the release script (fail the build on
@@ -93,6 +106,7 @@ Later, a GitHub Actions workflow can do the same on a `v*` tag.
    - **M4** signing stays optional (see Code signing).
 
 ## Open questions
-- The releases repo's name, and whether the main repo should simply be public instead.
-- An app icon.
-- Whether the terminal app should keep shipping in the repo only (it stays `pip install -e ".[tui]"`).
+- The app icon (yours).
+- electron-builder's own build tools have 6 moderate `npm audit` advisories (minimatch); npm's only fix
+  downgrades electron-builder. They don't ship; the release gates on `npm audit --omit=dev`. Recheck on
+  the next electron-builder release.

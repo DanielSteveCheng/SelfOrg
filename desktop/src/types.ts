@@ -347,3 +347,13 @@ export interface Setup {
   suggested: string;
   choices: { label: string; path: string; exists: boolean; synced: boolean }[];
 }
+
+/** The app's update state (electron-updater, desktop/electron/main.cjs). "dev" = not an installed copy. */
+export interface UpdateState {
+  current?: string; // this copy's version (update-info)
+  version?: string; // the new version, once one is found
+  status: "dev" | "idle" | "checking" | "none" | "downloading" | "ready" | "error";
+  percent?: number;
+  checked?: string;
+  error?: string;
+}

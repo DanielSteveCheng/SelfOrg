@@ -2,7 +2,8 @@
 import type { Feature } from "../context";
 import { Group, NumberSetting, Range, Row, TextSetting, Toggle } from "./controls";
 import { Button, inputCls } from "../components/ui";
-import { desktop } from "../api";
+import { desktop, updates } from "../api";
+import { updateText, useUpdateState } from "../updates";
 import type { Theme } from "../theme";
 import type { SectionProps } from "./section";
 
@@ -17,13 +18,16 @@ export const FEATURE_ROWS: [Feature, string, string][] = [
   ["canvas", "Canvas", "Assignments as tasks, Canvas items on the calendar and grades from Canvas (stops syncing)."],
 ];
 
+const RELEASES = "https://github.com/DanielSteveCheng/SelfOrg/releases";
+
 const MODELS = [["sonnet", "Sonnet (balanced, the default)"], ["opus", "Opus (most capable, slower)"], ["haiku", "Haiku (fastest)"]];
 
 const UI_FONTS = ['"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif', "Inter, system-ui, sans-serif", "Georgia, serif", "system-ui, sans-serif"];
 
 const MONO_FONTS = ['"Cascadia Code", Consolas, ui-monospace, monospace', "Consolas, monospace", '"JetBrains Mono", monospace', "ui-monospace, monospace"];
 
-export default function GeneralSection({ config, theme, readOnlyConfig, setConfig, theme_, off, setFeature }: SectionProps) {
+export default function GeneralSection({ config, state, setState, theme, readOnlyConfig, setConfig, theme_, off, setFeature }: SectionProps) {
+  const update = useUpdateState();
   return (
         <>
           <Group title="Appearance">
@@ -84,6 +88,25 @@ export default function GeneralSection({ config, theme, readOnlyConfig, setConfi
             <Row label="Daily “due today” summary at">
               <input type="time" aria-label="Daily summary time" className={`${inputCls} w-32`} value={config.task_reminder_time}
                 disabled={readOnlyConfig || !config.notifications} onChange={(e) => e.target.value && void setConfig("task_reminder_time", e.target.value)} />
+            </Row>
+          </Group>
+          <Group title="About & updates">
+            <Row label={`SelfOrg ${update?.current ?? ""}`} hint={update ? updateText(update) : "Updates work in the installed app."}>
+              <div className="flex flex-wrap items-center gap-2">
+                {update?.status === "ready" ? (
+                  <Button variant="primary" onClick={() => void updates()?.install()} title="Restart SelfOrg into the new version">Restart now</Button>
+                ) : (
+                  <Button variant="ghost" disabled={!update || update.status === "dev" || update.status === "checking" || update.status === "downloading"}
+                    onClick={() => void updates()?.check()} title="Look for a new version now">Check now</Button>
+                )}
+                <Button variant="ghost" onClick={() => desktop.openExternal(RELEASES)} title="Every version and what changed">What's new</Button>
+              </div>
+            </Row>
+            <Row label="Update automatically" hint="Download new versions in the background (installed when you restart or quit).">
+              <Toggle label="Update automatically" checked={state.updates_auto !== false} onChange={(on) => {
+                void setState("updates_auto", on);
+                void updates()?.setAuto(on);
+              }} />
             </Row>
           </Group>
           <Group title="This computer">

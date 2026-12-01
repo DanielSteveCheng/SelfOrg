@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, errorText, initApi, windowControls } from "./api";
+import { api, errorText, initApi, updates, windowControls } from "./api";
 import { Button } from "./components/ui";
 import { useToast } from "./components/toast";
 import { AppContext, type AppInfo, type Feature, featuresOff, type NavTarget, type TabHandle } from "./context";
@@ -14,6 +14,7 @@ import StudyView from "./study/StudyView";
 import { applyTheme, saveTheme, type Theme, themeFrom } from "./theme";
 import TodayView from "./today/TodayView";
 import type { Config, Setup } from "./types";
+import { useUpdateReady } from "./updates";
 import { isTyping, keyOf, useLatest } from "./util";
 
 const TABS = [
@@ -40,6 +41,14 @@ export default function App() {
   // Tabs that can be asked to open something (a note, a deck, a topic): see navigate().
   const handles = useRef<Partial<Record<TabId, TabHandle | null>>>({});
   const toast = useToast();
+  // A downloaded update: offer to restart into it (otherwise it installs when you quit).
+  const updateReady = useCallback((version: string) => {
+    toast(`SelfOrg ${version} is ready.`, {
+      kind: "success", title: "Update downloaded", timeout: 60_000,
+      action: { label: "Restart now", run: () => void updates()?.install() },
+    });
+  }, [toast]);
+  useUpdateReady(updateReady);
   // Tabs turned off in Settings → General are hidden (their data stays). Today always shows.
   const disabled = info?.config.disabled ?? "";
   const tabs = useMemo(() => {
@@ -120,6 +129,7 @@ export default function App() {
         const t = themeFrom(state);
         applyTheme(t);
         setTheme(t);
+        void updates()?.setAuto(state.updates_auto !== false);
         const sep = config.vault.includes("\\") ? "\\" : "/";
         setInfo({
           config,

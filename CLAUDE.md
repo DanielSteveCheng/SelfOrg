@@ -12,6 +12,9 @@ with evidence). The old Textual terminal app was retired on 2026-11-28.
 - Desktop: in `desktop/`, `npm run typecheck`, `npm run lint`, `npm test` (lint, then build, then the Playwright
   UI tests in `desktop/tests/`, which drive the real Electron app + engine on a temporary vault with
   `--fake-network`).
+- Installer (`docs/packaging-plan.md`): in `desktop/`, `npm run build:runtime` (private Python 3.12.10 + app.lock +
+  the engine's source → `desktop/build/`), `npm run dist` (→ `desktop/release/`), `npm run test:packaged`;
+  `npm run release` publishes (`scripts/release.ps1`: needs `GH_TOKEN`, a pushed commit, every check green).
 - Python lint: `.venv/Scripts/ruff check selforg tests skills scripts selforg_fakes`.
 - `selforg` command line (`selforg/cli.py`): `--install-skills`, `--sample-data`, `--remove-sample-data`, `--config`.
 - Dependencies: `pyproject.toml` (lower bounds); release builds install `requirements/app.lock` (hash-pinned).
@@ -76,7 +79,13 @@ with evidence). The old Textual terminal app was retired on 2026-11-28.
   functions only (functions don't cross the bridge reliably: `onState` returns an id for `offState`).
   `open-path` only opens documents, media and folders (anything else is shown in its folder). The Feed's
   `<webview>` gets no preload/Node, http(s) only (navigation and redirects too), all permission requests denied,
-  downloads cancelled, pop-ups to the browser.
+  downloads cancelled, pop-ups to the browser. The built page loads from `app://selforg/` (`servePage`, dist/
+  only); CORS allows only that and Vite's `:5173` (never `null`). One copy at a time (single-instance lock;
+  UI tests get their own Electron profile under `SELFORG_HOME`).
+- **Installed copy** (`app.isPackaged`): Python is `resources/runtime/python.exe`, the engine's source is
+  `resources/engine` (on the `._pth` path, so `__file__`-relative files like `skills/`, `prompts/` still work).
+  Updates: electron-updater from this repo's GitHub releases (`setupUpdater`, off in dev and UI tests),
+  `update-*` IPC → `src/updates.ts`; never a git pull.
 - **File grants:** routes that read or write outside the vault (imports, exports, materials) only accept paths
   the main process approved (`ctx.granted(path)`; `POST /grants` needs a second secret, `SELFORG_GRANT_SECRET`,
   that the page never has). Main approves what the pickers return and what's dropped (`pathForFile` is async:

@@ -51,8 +51,12 @@ def test_cors_preflight_needs_no_token(vault):
                                           "Access-Control-Request-Headers": "x-selforg-token"})
         assert r.status_code == 200
         assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
-        r = c.options("/health", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"})
-        assert "access-control-allow-origin" not in r.headers
+        r = c.options("/health", headers={"Origin": "app://selforg", "Access-Control-Request-Method": "GET"})
+        assert r.headers["access-control-allow-origin"] == "app://selforg"  # the built page
+        # L4: not other sites, not file:// pages ("null"), not other local servers or schemes
+        for origin in ["https://evil.example", "null", "http://127.0.0.1:8080", "app://other", "app://selforg.evil"]:
+            r = c.options("/health", headers={"Origin": origin, "Access-Control-Request-Method": "GET"})
+            assert "access-control-allow-origin" not in r.headers, origin
 
 
 def test_config_and_state(client, vault):

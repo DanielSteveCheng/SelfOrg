@@ -1,6 +1,6 @@
 // Client for the local Python API. Electron hands us its address and token (preload.cjs);
 // in a plain browser (tests, debugging) they come from the URL: ?api=http://127.0.0.1:1234&t=TOKEN
-import type { Job } from "./types";
+import type { Job, UpdateState } from "./types";
 
 interface Bridge {
   apiInfo(): Promise<{ base: string; token: string; dev: boolean }>;
@@ -12,6 +12,14 @@ interface Bridge {
   printPage(options: { url: string; pdf?: boolean; name?: string }): Promise<{ file?: string; printed?: boolean; canceled?: boolean; error?: string }>;
   pathForFile(file: File): Promise<string>; // approved for the engine (a file grant)
   restartEngine(): Promise<void>; // start the engine again (on the vault chosen at first start) and reload
+  updates?: {
+    info(): Promise<UpdateState>;
+    check(): Promise<void>;
+    install(): Promise<void>; // restart into the downloaded version
+    setAuto(on: boolean): Promise<void>;
+    onState(callback: (state: UpdateState) => void): number; // an id for offState
+    offState(id: number): void;
+  };
   windowControls?: {
     minimize(): Promise<void>;
     toggleMaximize(): Promise<boolean>;
@@ -150,6 +158,8 @@ export function errorText(err: unknown): string {
 
 /** The window's own buttons (the window has no Windows frame). Missing in a plain browser. */
 export const windowControls = () => window.selforg?.windowControls;
+/** Automatic updates; undefined outside the desktop app. */
+export const updates = () => window.selforg?.updates;
 
 export const desktop = {
   openExternal(url: string) {

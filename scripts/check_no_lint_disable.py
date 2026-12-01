@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CODE = {".py", ".ts", ".tsx", ".js", ".jsx", ".cjs", ".mjs", ".html"}
-SKIP_DIRS = {".git", ".venv", "node_modules", "dist", "test-results", "playwright-report", "__pycache__", "build"}
+SKIP_DIRS = {".git", ".venv", "node_modules", "dist", "test-results", "playwright-report", "__pycache__", "build", "release"}  # (build, release: packaging output)
 SELF = {Path(__file__).resolve(), (ROOT / "tests" / "test_lint_rules.py").resolve()}
 
 # Built from pieces so this file doesn't contain the phrases it looks for.

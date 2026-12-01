@@ -1,7 +1,8 @@
 // Electron main process: starts the Python API (selforg/api), opens the window, and stops
 // the API on quit. The renderer gets the API address and token through preload.cjs.
 
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu, session } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, session, protocol, net } = require("electron");
+const { pathToFileURL } = require("node:url");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
@@ -17,6 +18,32 @@ if (process.env.SELFORG_FAKE_MEDIA) {
   if (process.env.SELFORG_FAKE_AUDIO_FILE) app.commandLine.appendSwitch("use-file-for-fake-audio-capture", process.env.SELFORG_FAKE_AUDIO_FILE);
 }
 const REPO = path.resolve(__dirname, "..", "..");
+// Installed: the private Python and the engine's source ship in resources/ (scripts/build-runtime.ps1).
+const PACKAGED = app.isPackaged;
+const ENGINE_DIR = PACKAGED ? path.join(process.resourcesPath, "engine") : REPO;
+const DIST = path.join(__dirname, "..", "dist");
+
+// The built page loads from app://selforg/ (not file://, which sends "Origin: null" and makes every local
+// file the same origin). Must be registered before the app is ready.
+protocol.registerSchemesAsPrivileged([
+  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
+const PAGE_URL = "app://selforg/index.html";
+const ours = (url) => (DEV ? url.startsWith("http://127.0.0.1:5173/") : url.startsWith("app://selforg/"));
+
+// UI tests (SELFORG_HOME): their own Electron profile, so they never share this computer's (or each other's).
+if (process.env.SELFORG_HOME) app.setPath("userData", path.join(process.env.SELFORG_HOME, "electron"));
+// One copy at a time: a second launch focuses this window (and an update can't fight a running copy).
+const FIRST_COPY = app.requestSingleInstanceLock();
+if (!FIRST_COPY) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+}
 const TOKEN = randomBytes(24).toString("base64url");
 // A second secret only this process and the engine know (the page never sees it): it approves the files
 // and folders you pick or drop, the only paths outside the vault the engine will open (Context.granted).
@@ -36,6 +63,7 @@ let api = null; // { proc, base }
 let win = null;
 
 function pythonPath() {
+  if (PACKAGED) return path.join(process.resourcesPath, "runtime", "python.exe");
   if (process.env.SELFORG_PYTHON) return process.env.SELFORG_PYTHON;
   const venv = process.platform === "win32"
     ? path.join(REPO, ".venv", "Scripts", "python.exe")
@@ -52,7 +80,7 @@ function startApi() {
     // Extra flags, e.g. for UI tests: "--fake-network --no-background"
     args.push(...(process.env.SELFORG_API_ARGS || "").split(" ").filter(Boolean));
     const proc = spawn(pythonPath(), args, {
-      cwd: REPO,
+      cwd: ENGINE_DIR,
       env: { ...process.env, SELFORG_API_TOKEN: TOKEN, SELFORG_GRANT_SECRET: GRANT, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
@@ -114,7 +142,6 @@ function argValue(name) {
 
 // The microphone (for recorded notes) is the only device permission, and only for our page.
 function allowMicrophoneOnly(ses) {
-  const ours = (url) => url.startsWith("http://127.0.0.1:5173") || url.startsWith("file:");
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const audioOnly = permission === "media" && (details.mediaTypes || []).every((t) => t === "audio");
     callback(audioOnly && ours(details.requestingUrl || wc.getURL()));
@@ -177,13 +204,12 @@ function createWindow() {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("http://127.0.0.1:5173") && !url.startsWith("file:")) {
+    if (!ours(url)) {
       event.preventDefault();
       if (/^https?:/.test(url)) shell.openExternal(url);
     }
   });
-  if (DEV) win.loadURL("http://127.0.0.1:5173");
-  else win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+  win.loadURL(DEV ? "http://127.0.0.1:5173" : PAGE_URL);
 }
 
 // ---- IPC for the renderer (see preload.cjs) -------------------------------------------
@@ -271,7 +297,63 @@ ipcMain.handle("grant-dropped", async (_e, filePath) => {
   if (typeof filePath === "string" && filePath) await grant([filePath]);
 });
 
+// ---- updates (installed copies only) ----------------------------------------------------
+// electron-updater reads latest.yml from the GitHub releases (package.json build.publish), downloads in the
+// background, checks the SHA-512, and installs on quit or when you click "Restart now". Never a git pull.
+const UPDATE_EVERY_MS = 4 * 60 * 60 * 1000;
+let updater = null;
+let autoUpdate = true; // Settings → General → About & updates (state.json "updates_auto"; the page tells us)
+let updateState = { status: PACKAGED && !process.env.SELFORG_HOME ? "idle" : "dev" };
+
+function sendUpdate(patch) {
+  updateState = { ...updateState, ...patch };
+  win?.webContents.send("update-state", updateState);
+}
+
+function setupUpdater() {
+  if (updateState.status === "dev") return; // a development copy (or UI tests): nothing to update
+  ({ autoUpdater: updater } = require("electron-updater"));
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.on("checking-for-update", () => sendUpdate({ status: "checking", error: "" }));
+  updater.on("update-available", (info) => sendUpdate({ status: "downloading", version: info.version, percent: 0 }));
+  updater.on("update-not-available", () => sendUpdate({ status: "none", checked: new Date().toISOString() }));
+  updater.on("download-progress", (p) => sendUpdate({ status: "downloading", percent: Math.round(p.percent) }));
+  updater.on("update-downloaded", (info) => sendUpdate({ status: "ready", version: info.version }));
+  updater.on("error", (err) => sendUpdate({ status: "error", error: String(err?.message || err).split("\n")[0] }));
+  const check = () => { if (autoUpdate) checkForUpdates(); };
+  setTimeout(check, 10_000);
+  setInterval(check, UPDATE_EVERY_MS).unref();
+}
+
+function checkForUpdates() {
+  if (updater && !["checking", "downloading", "ready"].includes(updateState.status)) updater.checkForUpdates().catch(() => {});
+}
+
+ipcMain.handle("update-info", () => ({ ...updateState, current: app.getVersion() }));
+ipcMain.handle("update-check", () => checkForUpdates());
+ipcMain.handle("update-auto", (_e, on) => { autoUpdate = on !== false; });
+ipcMain.handle("update-install", () => {
+  if (updater && updateState.status === "ready") {
+    app.isQuitting = true;
+    stopApi();
+    updater.quitAndInstall();
+  }
+});
+
+// app://selforg/<file> serves the built page from dist/ (and nothing outside it).
+function servePage() {
+  protocol.handle("app", (request) => {
+    const url = new URL(request.url);
+    const file = path.normalize(path.join(DIST, decodeURIComponent(url.pathname)));
+    if (url.host !== "selforg" || !file.startsWith(DIST + path.sep)) return new Response("Not found", { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
+}
+
 app.whenReady().then(async () => {
+  if (!FIRST_COPY) return; // quitting: the open copy was focused instead
+  servePage();
   Menu.setApplicationMenu(DEV ? Menu.buildFromTemplate([{
     label: "Dev",
     submenu: [
@@ -283,11 +365,13 @@ app.whenReady().then(async () => {
     await startApi();
   } catch (err) {
     dialog.showErrorBox("SelfOrg couldn't start", String(err.message || err) +
-      "\n\nCheck that the Python environment is set up (see README: Desktop app).");
+      (PACKAGED ? "\n\nTry reinstalling SelfOrg (your notes and settings are kept)."
+        : "\n\nCheck that the Python environment is set up (see README: Development)."));
     app.quit();
     return;
   }
   createWindow();
+  setupUpdater();
 });
 
 app.on("before-quit", () => { app.isQuitting = true; stopApi(); });

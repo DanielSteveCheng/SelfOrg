@@ -39,8 +39,9 @@ USER_ERRORS = (vault.VaultError, events.EventError, grades.GradeError, study_cor
                materials.MaterialError, export.ExportError, syllabus.SyllabusError, transcribe.TranscribeError,
                feed.FeedError, ValueError)
 
-# The renderer's origins: Vite's dev server, and file:// ("null") / app:// once packaged.
-ALLOWED_ORIGINS = r"^(null|app://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$"
+# The renderer's origins: the built page (app://selforg, desktop/electron/main.cjs) and Vite's dev server.
+# Not "null" (file:// pages, which any local file shares) and not other local ports.
+ALLOWED_ORIGINS = r"^(app://selforg|http://(localhost|127\.0\.0\.1):5173)$"
 
 
 def create_app(config: Config, token: str | None = None, *, background: bool = False,

@@ -20,38 +20,28 @@ lecture recording with live transcripts, and a grade tracker that reads Canvas.
 
 ## Install
 
-| You need | Why | Check |
-|---|---|---|
-| Python 3.11+ | the engine | `python --version` |
-| Node.js 20+ | the desktop window | `node --version` |
-| Git | download and update the app | `git --version` |
-| [Claude Code](https://claude.com/claude-code), logged in | the Claude features | `claude --version` |
+1. Download **`SelfOrg-Setup-x.y.z.exe`** from the latest
+   [release](https://github.com/DanielSteveCheng/SelfOrg/releases/latest) and run it. It installs for your
+   Windows account only (no admin rights) and adds Start menu and desktop shortcuts. It brings its own
+   Python, so you don't need Python, Node or Git.
+   - The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC" the first
+     time: click **More info → Run anyway**.
+2. For the Claude features, install [Claude Code](https://claude.com/claude-code) and log in once (`claude` in
+   a terminal). They use your Claude subscription, so there's no separate API bill. Everything else works without it.
+3. Start SelfOrg. The first time, it asks **where to keep your vault**: it lists the sync folders it finds on
+   this computer (OneDrive, Dropbox, Google Drive, iCloud Drive, Syncthing's `Sync` folder) plus Documents
+   (this computer only), or **Choose another folder…** (`o`). Pick one with the arrow keys and `Enter`, or
+   double-click it.
 
-```powershell
-git clone https://github.com/DanielSteveCheng/SelfOrg.git
-cd SelfOrg
-python -m venv .venv
-.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-pip install -e .                    # add [transcribe] for lecture recording: pip install -e ".[transcribe]"
-cd desktop
-npm install
-npm run build
-```
+Uninstalling (Windows Settings → Apps) removes the app only: your vault and settings stay.
 
-**Run it:** `npm start` in `desktop/`. The first time, SelfOrg asks **where to keep your vault**: it
-lists the sync folders it finds on this computer (OneDrive, Dropbox, Google Drive, iCloud Drive,
-Syncthing's `Sync` folder) plus Documents (this computer only), or **Choose another folder…** (`o`).
-Pick one with the arrow keys and `Enter`, or double-click it. While working on the code, use `npm run dev` instead (live
-reload, F12 dev tools, and dev-only tools such as previewing every weather animation). Add
-`-- --vault D:\TestVault` to either one to try a different vault.
-
-**Try it with sample data:** `selforg --sample-data` adds three sample classes with notes, decks,
+**Try it with sample data** (from a source copy, see Development): `selforg --sample-data` adds three sample classes with notes, decks,
 cheat sheets, guides and Learn skills. `selforg --remove-sample-data` removes exactly what it added.
 
 ### A second computer (e.g. your laptop)
 
 Your data is in the vault, not the app folder. So on the laptop:
-1. Install as above.
+1. Install SelfOrg there too.
 2. Make sure your sync service (OneDrive, Dropbox, Google Drive, iCloud Drive or Syncthing) has synced the
    vault folder to this computer.
 3. Start SelfOrg and pick that folder when it asks (it's marked **existing vault** when it's in a sync folder
@@ -450,29 +440,48 @@ After editing `skills/`, reinstall the skills (Settings → Study & Learn) so Cl
 
 ## Updating
 
-```powershell
-cd SelfOrg
-git pull
-.venv\Scripts\Activate.ps1
-pip install -e .                # (".[transcribe]" if you use recording) safe to always run
-cd desktop
-npm install
-npm run build
-```
+SelfOrg updates itself. It checks for a new version 10 seconds after it starts and every 4 hours, downloads
+it in the background, and shows **SelfOrg x.y.z is ready** with **Restart now**; otherwise the update installs
+when you quit. **⚙ Settings → General → About & updates** shows your version, has **Check now** and
+**What's new**, and a switch to turn automatic updates off. Updates come only from this project's GitHub
+releases, and each download is checked against the release's SHA-512 before it installs.
 
-Your vault is separate from the app, so updating never touches your notes. (A Windows installer that
-updates itself is planned: see [docs/packaging-plan.md](docs/packaging-plan.md).)
+Your vault and settings are separate from the app, so updating never touches your notes.
 
 ---
 
 ## Development
 
+You need Python 3.12, Node.js 20+ and Git.
+
 ```powershell
+git clone https://github.com/DanielSteveCheng/SelfOrg.git
+cd SelfOrg
+python -m venv .venv
+.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 pip install --require-hashes -r requirements/dev.lock   # exact, checked versions (or: pip install -e ".[dev]")
-pip install --no-deps -e .
-pytest                               # engine and API tests, plus the lint rules
-cd desktop; npm run typecheck; npm test   # lint, then the UI tests (Playwright, real app, fake network)
+pip install --no-deps -e .          # add [transcribe] for lecture recording: pip install -e ".[transcribe]"
+cd desktop
+npm install
+npm run dev                         # the app with live reload and F12 dev tools (npm start: the built page)
 ```
+
+Add `-- --vault D:\TestVault` to `npm run dev` or `npm start` to try a different vault. Dev mode also has
+dev-only tools, such as previewing every weather animation. To update a source copy: `git pull`, then rerun
+the two `pip install` lines and `npm install`.
+
+**Checks:** `pytest` (engine and API tests, plus the lint rules); in `desktop/`: `npm run typecheck`,
+`npm test` (lint, then the UI tests: Playwright drives the real app on a fake network).
+
+**Building the installer** (in `desktop/`):
+- `npm run build:runtime`: the private Python in `desktop/build/` (`scripts/build-runtime.ps1`: pinned
+  embeddable Python, checksum-checked; the hash-pinned `requirements/app.lock`; the engine's source).
+- `npm run dist`: `release/SelfOrg Setup x.y.z.exe` (electron-builder; not published).
+- `npm run test:packaged`: starts the built app (`release/win-unpacked`) and checks it runs on its own Python.
+- **Publishing a version:** set `version` in `desktop/package.json`, commit and push, set `GH_TOKEN` (a
+  fine-grained GitHub token for this repository only, Contents: read and write), then `npm run release`
+  (`scripts/release.ps1`). It checks the dependencies (`pip-audit`, `npm audit`), runs every test, builds,
+  tests the built app, and uploads the installer to a GitHub release, where installed copies find it.
 
 | Path | Contents |
 |---|---|
@@ -482,7 +491,7 @@ cd desktop; npm run typecheck; npm test   # lint, then the UI tests (Playwright,
 | `selforg/cli.py` | `selforg --install-skills`, `--sample-data`, `--remove-sample-data`, `--config` |
 | `selforg_fakes/` | stand-ins for the network and Claude, for tests only (never in the installer) |
 | `requirements/` | hash-pinned lockfiles for release builds (see its README) |
-| `scripts/` | project checks, e.g. no lint-silencing comments |
+| `scripts/` | `build-runtime.ps1`, `release.ps1`, and project checks (no lint-silencing comments) |
 | `skills/`, `selforg/prompts/` | Claude's instructions |
 | `docs/` | plans (packaging, mobile) and audits |
 | `CLAUDE.md` | conventions for working on the code with Claude Code |
@@ -493,7 +502,9 @@ cd desktop; npm run typecheck; npm test   # lint, then the UI tests (Playwright,
 
 | Problem | Fix |
 |---|---|
-| "SelfOrg couldn't start" | The engine failed. Run `pip install -e .` in the venv and try again. `npm run dev` shows its error output. |
+| "SelfOrg couldn't start" | The engine failed; the message says why. Installed: reinstall SelfOrg (your vault and settings are kept). From source: rerun the `pip install` lines; `npm run dev` shows the engine's output. |
+| SelfOrg is already open | Only one copy runs at a time: starting it again brings the open window to the front. |
+| An update fails or never arrives | Settings → General → About & updates shows the error. **Check now** retries; you can always download the latest installer from the releases page and run it over the old one. |
 | `npm run dev` opens no window | A terminal set `ELECTRON_RUN_AS_NODE=1` (VS Code does). Run `$env:ELECTRON_RUN_AS_NODE=$null` first. |
 | Claude features say Claude Code wasn't found | Install Claude Code, run `claude` once to log in, restart SelfOrg. |
 | A Claude job failed | The message says why (not logged in, usage limit). Try again later or with a smaller note. |
