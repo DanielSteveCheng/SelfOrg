@@ -23,7 +23,11 @@ try {
     if (git status --porcelain) { throw "There are uncommitted changes. Commit and push them first." }
     git fetch --quiet
     if ((git rev-parse HEAD) -ne (git rev-parse "@{u}")) { throw "This branch isn't pushed (or is behind). Push first." }
-    if (git ls-remote --tags origin "refs/tags/v$Version") { throw "v$Version is already released. Raise the version in desktop/package.json." }
+    # The tag v<version> marks the released commit. A tag already on this commit = retrying a failed upload: fine.
+    $tagged = git ls-remote origin "refs/tags/v$Version^{}" "refs/tags/v$Version" | Select-Object -First 1
+    if ($tagged -and -not $tagged.StartsWith((git rev-parse HEAD))) {
+        throw "v$Version is already released (from another commit). Raise the version in desktop/package.json."
+    }
 
     Step "Dependencies have no known vulnerabilities"
     & $Py -m pip_audit -r requirements/app.lock --require-hashes --disable-pip --progress-spinner off; Check "pip-audit"
@@ -42,7 +46,15 @@ try {
     npm run test:packaged; Check "the packaged app test"
 
     Step "Publish to GitHub Releases"
-    npx electron-builder --win nsis --publish always; Check "publishing"
+    # GitHub publishes a release only for an existing tag: tag the commit that was just tested and built.
+    Set-Location $Repo
+    if (-not (git tag --list "v$Version")) { git tag -a "v$Version" -m "SelfOrg $Version"; Check "tagging" }
+    git push origin "v$Version"; Check "pushing the tag v$Version"
+    Set-Location $Desktop
+    npx electron-builder --win nsis --publish always
+    if ($LASTEXITCODE -ne 0) {
+        throw "Uploading failed. The tag v$Version is pushed but no release was made: fix the problem and run npm run release again."
+    }
     Write-Host "`nPublished SelfOrg $Version. Installed copies update within 4 hours (or Settings → Check now)." -ForegroundColor Green
 }
 finally {
