@@ -51,25 +51,28 @@ export async function launch(files: Record<string, string> = {}, home: Record<st
     });
     const log: string[] = [];
     app.process().stderr?.on("data", (d) => log.push(String(d).trim()));
-    const page = await app.firstWindow();
-    page.on("pageerror", (e) => log.push(`page error: ${e.message}`));
-    page.on("console", (m) => m.type() === "error" && log.push(`console: ${m.text()}`));
-    return { app, page, log };
+    return { app, log };
   };
-  // The app must show today's tasks; if a start stalls, say why and try once more.
-  let started = await start();
+  // The app must open its window (after the engine starts) and show today's tasks. If a start stalls
+  // (a busy computer), say why and try once more.
+  let started: Awaited<ReturnType<typeof start>> & { page: Page };
   for (let attempt = 1; ; attempt++) {
+    const { app: a, log } = await start();
+    let p: Page | null = null;
     try {
-      const shown = firstRun ? started.page.getByRole("listbox", { name: "Vault folders" }) : started.page.getByRole("listbox", { name: "Tasks" });
+      p = await a.firstWindow({ timeout: 45_000 });
+      p.on("pageerror", (e) => log.push(`page error: ${e.message}`));
+      p.on("console", (m) => m.type() === "error" && log.push(`console: ${m.text()}`));
+      const shown = firstRun ? p.getByRole("listbox", { name: "Vault folders" }) : p.getByRole("listbox", { name: "Tasks" });
       await expect(shown).toBeVisible({ timeout: 20_000 });
+      started = { app: a, log, page: p };
       break;
     } catch (err) {
-      const shown = await started.page.locator("body").innerText().catch(() => "(no page)");
-      console.warn(`App start ${attempt} stalled. On screen: ${shown.slice(0, 200).replace(/\n/g, " | ")}\n` +
-        started.log.slice(-15).join("\n"));
-      await started.app.close().catch(() => {});
+      const onScreen = p ? await p.locator("body").innerText().catch(() => "(no page)") : "(no window yet)";
+      console.warn(`App start ${attempt} stalled. On screen: ${onScreen.slice(0, 200).replace(/\n/g, " | ")}\n` +
+        log.slice(-15).join("\n"));
+      await a.close().catch(() => {});
       if (attempt >= 2) throw err;
-      started = await start();
     }
   }
   const { app, page } = started;

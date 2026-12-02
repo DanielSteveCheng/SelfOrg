@@ -106,6 +106,7 @@ test("ask: the chat bubble in Notes, citations, expand, search scope (also chang
 test("grades: class, category and score from the keyboard", async () => {
   const { page } = s;
   await page.keyboard.press("6");
+  await expect(page.getByRole("listbox", { name: "Classes" })).toBeVisible(); // the tab is up (a person can't type faster)
   await page.keyboard.press("n");
   await expect(page.getByRole("dialog").getByRole("textbox").first()).toBeFocused();
   await page.keyboard.type("CS201");
@@ -172,6 +173,7 @@ test("grades: import a class from Canvas and keep it linked", async () => {
 test("study: a cheat sheet preview fits the window at any size", async () => {
   const { page, app } = s;
   await page.keyboard.press("3");
+  await expect(page.getByRole("listbox", { name: "Study items" })).toBeVisible(); // the tab is up first
   await page.keyboard.press("n");
   const dialog = page.getByRole("dialog", { name: "Make something new" });
   await dialog.getByRole("radio", { name: "cheat sheet" }).check();
@@ -208,6 +210,7 @@ test("study: the New dialog shows notes as a folder tree", async () => {
   const { page } = s;
   s.write("Classes/CS201/lec1.md", "# Lecture 1\n");
   await page.keyboard.press("3");
+  await expect(page.getByRole("listbox", { name: "Study items" })).toBeVisible(); // the tab is up first
   await page.keyboard.press("n");
   const tree = page.getByRole("dialog", { name: "Make something new" }).getByRole("tree", { name: "Sources" });
   const classes = tree.getByRole("treeitem", { name: "Classes" });

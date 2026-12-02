@@ -156,7 +156,13 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       void save(next, at);
     },
     // ---- checklists ----
-    setItems: (i: number, items: SubItem[]) => void save(tasks.map((t, j) => (j === i ? { ...t, items } : t)), i),
+    // Built on the newest list (latestRef), not this render's: two quick changes (Enter, Enter) must both land.
+    setItems: (i: number, items: SubItem[] | ((old: SubItem[]) => SubItem[])) => {
+      const now = latestRef.current?.tasks ?? tasks;
+      if (!now[i]) return;
+      const next = typeof items === "function" ? items(now[i].items) : items;
+      void save(now.map((t, j) => (j === i ? { ...t, items: next } : t)), i);
+    },
     startItem: (i = sel) => {
       if (!tasks[i]) return;
       setSel(i);
@@ -174,12 +180,13 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
         return;
       }
       setItemDraft(""); // stays open for the next one
-      actions.setItems(i, [...tasks[i].items, { text, done: false }]);
+      actions.setItems(i, (old) => [...old, { text, done: false }]);
     },
     toggleItem: (i: number, k: number) =>
-      actions.setItems(i, tasks[i].items.map((x, j) => (j === k ? { ...x, done: !x.done } : x))),
+      actions.setItems(i, (old) => old.map((x, j) => (j === k ? { ...x, done: !x.done } : x))),
     removeItem: (i: number, k: number) => {
-      const before = tasks[i].items;
+      const before = (latestRef.current?.tasks ?? tasks)[i]?.items;
+      if (!before?.[k]) return;
       actions.setItems(i, before.filter((_, j) => j !== k));
       toast(`Removed “${before[k].text}”`, { action: { label: "Undo", run: () => actions.setItems(i, before) } });
     },
@@ -192,9 +199,8 @@ export default function TaskPanel({ day, onChanged, active }: { day: string; onC
       }
       if (!e || !tasks[e.task]) return;
       const text = (value ?? e.text).trim();
-      const items = tasks[e.task].items;
       if (!text) return actions.removeItem(e.task, e.item);
-      if (text !== items[e.item]?.text) actions.setItems(e.task, items.map((x, j) => (j === e.item ? { ...x, text } : x)));
+      actions.setItems(e.task, (items) => (text === items[e.item]?.text ? items : items.map((x, j) => (j === e.item ? { ...x, text } : x))));
     },
     openCanvas: async (i = sel) => {
       const t = tasks[i];
