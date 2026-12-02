@@ -7,12 +7,11 @@ ipapi.co. Network calls are blocking; run them in a worker thread.
 
 from __future__ import annotations
 
-import json
 import re
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from urllib.parse import urlencode
+
+from selforg.core import net
 
 _HEADERS = {"User-Agent": "SelfOrg weather"}
 _GEOCODE = "https://geocoding-api.open-meteo.com/v1/search?"
@@ -68,9 +67,7 @@ class Weather:
 
 
 def _get_json(url: str, timeout: float = 8) -> dict:
-    req = urllib.request.Request(url, headers=_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
+    return net.get_json(url, timeout=timeout, headers=_HEADERS)
 
 
 def resolve_place(location: str) -> Place | None:
@@ -110,7 +107,8 @@ def fetch_weather(place: Place, unit: str = "fahrenheit") -> Weather:
     }
     data = _get_json(_FORECAST + urlencode(params))
     cur, daily = data.get("current", {}), data.get("daily", {})
-    first = lambda key: (daily.get(key) or [None])[0]  # noqa: E731
+    def first(key: str):
+        return (daily.get(key) or [None])[0]
     return Weather(
         place=place.label,
         temp=cur.get("temperature_2m"),
@@ -133,7 +131,7 @@ def get_weather(location: str, unit: str = "fahrenheit") -> Weather:
         if place is None:
             return Weather(error=f"Couldn't find '{location}'" if location else "Couldn't detect location")
         return fetch_weather(place, unit)
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except OSError:  # net.HttpError, or anything else on the way
         return Weather(error="Weather unavailable (offline?)")
     except (ValueError, KeyError):
         return Weather(error="Weather service gave a bad response")

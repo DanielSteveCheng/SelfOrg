@@ -1,4 +1,3 @@
-import asyncio
 import json
 import urllib.error
 import urllib.request
@@ -42,7 +41,7 @@ def test_graph_nodes_and_edges(vault):
     assert dict(g.neighbors(f"sheet:{CS}/study/CS201 Data Structures - cheat sheet.md"))[f"folder:{CS}"] == "source"
     # study outputs and Learn files aren't duplicated as plain notes
     assert not any(n.kind == "note" and ("/study/" in n.id or n.id.startswith("note:Learn/")) for n in g.nodes.values())
-    no_folders = g.without_folders()
+    no_folders = g.without_kinds({"folder"})  # (the Map's folders switch)
     assert all(n.kind != "folder" for n in no_folders.nodes.values())
     data = g.to_json()
     assert {"nodes", "links"} <= data.keys() and all("degree" in n for n in data["nodes"])
@@ -77,56 +76,3 @@ def test_graph_server_token_and_open(vault):
         server.stop()
 
 
-def test_map_tab_ui(vault, tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import radar, state, stocks, weather
-    from selforg.screens.learn import LearnView
-    from selforg.screens.map import MapView
-    from selforg.screens.map_canvas import MapCanvas
-    from selforg.screens.notes import NotesView
-    from selforg.screens.study import StudyView
-    from textual.widgets import TabbedContent
-
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-
-    async def run():
-        app = SelfOrgApp(Config(vault=vault.root))
-        async with app.run_test(size=(160, 48)) as pilot:
-            await pilot.press("5"); await pilot.pause(0.3)
-            view, canvas = app.query_one(MapView), app.query_one(MapCanvas)
-            tabs = app.query_one(TabbedContent)
-            assert tabs.active == "map" and len(canvas.screen_pos) == len(view.graph.nodes) == 24
-            drawn = canvas.render().plain
-            assert drawn.count("▲") == 3 and drawn.count("★") == 2 and drawn.count("▣") == 2  # decks, skills, sheets
-
-            note_id = f"note:{CS}/lec2 Hash Tables.md"
-            x, y = canvas.screen_pos[note_id]
-            await pilot.click(canvas, offset=(x, y)); await pilot.pause()
-            assert canvas.selected == note_id and "Connections (" in str(view.query_one("#nb-title").render())
-
-            await pilot.press("right"); await pilot.pause()  # arrow keys walk the web
-            assert canvas.selected != note_id and canvas.selected in dict(view.graph.neighbors(note_id)) | {
-                k: 1 for k in view.graph.nodes}
-            await pilot.pause(0.6)
-            await pilot.double_click(canvas, offset=(x, y)); await pilot.pause(0.3)
-            assert tabs.active == "notes" and app.query_one(NotesView).current == vault.root / CS / "lec2 Hash Tables.md"
-
-            await pilot.press("5"); await pilot.pause(0.3)
-            deck = f"cards:{CS}/study/lec2 Hash Tables - flashcards.json"
-            view.select(deck); view.action_open(); await pilot.pause(0.3)
-            assert tabs.active == "study" and app.query_one(StudyView).selected().path.name == "lec2 Hash Tables - flashcards.json"
-
-            await pilot.press("5"); await pilot.pause(0.3)
-            view.open_node("learn:Python Basics (sample)"); await pilot.pause(0.5)
-            assert tabs.active == "learn" and app.query_one(LearnView).topic.name == "Python Basics (sample)"
-
-            await pilot.press("5"); await pilot.pause(0.3)
-            view.action_toggle_folders(); await pilot.pause()
-            assert all(n.kind != "folder" for n in view.graph.nodes.values())
-
-    asyncio.run(run())

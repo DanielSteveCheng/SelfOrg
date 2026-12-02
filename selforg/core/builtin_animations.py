@@ -88,13 +88,34 @@ def _cloud_slots(w: int, spacing: int = 16) -> list[int]:
 # ---- scenes -------------------------------------------------------------------
 # Each returns (frames, fps).
 
+METEOR_TRAIL = [("─", "#cfefff"), ("─", "#8fb8d0"), ("╌", "#5f7f99"), ("·", "dim #4f6a80")]
+
+
+def _draw_meteor(c: Canvas, t: float, x0: float, y0: float, vx: float, vy: float) -> None:
+    """A shooting star `t` frames into its flight: a bright head and a fading trail behind it."""
+    step = 1 / max(vx, vy)  # the trail's pieces sit one cell apart
+    for k, (ch, style) in reversed(list(enumerate(METEOR_TRAIL, 1))):
+        if (back := t - k * step) >= 0:
+            c.put(round(x0 + vx * back), round(y0 + vy * back), ch, style)
+    c.put(round(x0 + vx * t), round(y0 + vy * t), "✦", "bold #ffffff")
+
+
 def clear_night(w, h):
     stars = _stars(random.Random(7), w, h)
+    rng = random.Random(w * 31 + h)
+    # 60 frames (15 s): the stars twinkle on a 12-frame cycle, and once per loop a shooting star
+    # streaks down across the sky (somewhere in the left part, away from the moon).
+    start = 20
+    vx, vy = max(2.0, w / 14), max(0.5, (h - 1) / 6)
+    x0, y0 = rng.uniform(1, max(2, w * 0.45)), rng.uniform(0, max(0.5, h / 4))
+    flight = 1 + int(min((w - 6 - x0) / vx, (h - 1 - y0) / vy))  # until it leaves the sky
     frames = []
-    for f in range(12):
+    for f in range(60):
         c = Canvas(w, h)
         c.put(w - 3, 0, "☾", MOON_STYLE)
         _draw_stars(c, stars, f, skip=lambda x, y: x >= w - 5 and y <= 1)
+        if start <= f < start + max(3, flight):
+            _draw_meteor(c, f - start, x0, y0, vx, vy)
         frames.append(c)
     return frames, 4
 

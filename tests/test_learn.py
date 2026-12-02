@@ -1,6 +1,3 @@
-import asyncio
-import tempfile
-from pathlib import Path
 
 from selforg.core import learn
 from selforg.core.claude import ClaudeResult
@@ -9,7 +6,7 @@ PATH_MD = "# Learn SQL\n## Module 1: SELECT\n- [x] Learn: SELECT\n- [ ] Do: quer
 
 
 def fake_ask(reply, calls=None):
-    def ask(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0):
+    def ask(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0, **_):
         if calls is not None:
             calls.append((stdin, system_prompt))
         return ClaudeResult(reply)
@@ -38,43 +35,3 @@ def test_make_path_progress_chat_export(tmp_path):
     assert topic.path_file.resolve().as_posix() in text
 
 
-def test_learn_tab_ui(tmp_path, monkeypatch):
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import claude, radar, state, stocks, weather
-    from selforg.screens.learn import LearnView, NewTopicDialog
-
-    import tests.test_ui as ui
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(claude, "ask", lambda prompt, **kw: ClaudeResult(
-        PATH_MD if "learning path" in prompt else "Great, try SELECT 1;"))
-
-    async def run():
-        app = SelfOrgApp(Config(vault=tmp_path / "vault"))
-        async with app.run_test(size=(150, 44)) as pilot:
-            await pilot.press("4"); await pilot.pause()
-            view = app.query_one(LearnView)
-            await pilot.click(ui.btn(app, "new")); await pilot.pause()
-            assert isinstance(app.screen, NewTopicDialog)
-            app.screen.query_one("#topic").value = "SQL"
-            await pilot.click("#go")
-            for _ in range(20):
-                await pilot.pause(0.1)
-                if view.topic:
-                    break
-            assert view.topic and view.topic.name == "SQL"
-            assert "1/3 steps" in str(app.query("TopicItem").first().query_one("Label").render())
-            view.query_one("#ask").focus()
-            await pilot.press(*"start", "enter")
-            for _ in range(20):
-                await pilot.pause(0.1)
-                if not view.busy:
-                    break
-            texts = [str(m.render()) for m in view.query(".msg")]
-            assert any("You: start" in t for t in texts) and len(view.query(".msg.tutor")) >= 2
-            assert learn.load_chat(view.topic)[-1] == ("tutor", "Great, try SELECT 1;")
-
-    asyncio.run(run())

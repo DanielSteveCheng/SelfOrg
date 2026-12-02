@@ -28,10 +28,13 @@ onto iCal RRULE FREQ=DAILY/WEEKLY/MONTHLY/YEARLY with UNTIL and EXDATE (= skip).
 from __future__ import annotations
 
 import calendar as pycal
+import json
 import re
 from dataclasses import dataclass, field, replace
 from datetime import date, time
 from pathlib import Path
+
+from selforg.core.files import atomic_write
 
 _SEP = " | "
 _LINE_RE = re.compile(r"^\s*- (\d{4}-\d{2}-\d{2}) \| (.*)$")
@@ -83,7 +86,7 @@ class Event:
     def sort_key(self):
         return (self.day, self.start or time.min, self.title.lower())
 
-    def series(self) -> "Event":
+    def series(self) -> Event:
         """The stored repeating event this occurrence came from (or self)."""
         return replace(self, day=self.origin or self.day, origin=None)
 
@@ -115,7 +118,8 @@ class Event:
         return f"{label} until {self.until:%b %d, %Y}" if self.until else label
 
     def to_line(self) -> str:
-        clean = lambda s: s.replace("|", "/").strip()  # noqa: E731
+        def clean(s: str) -> str:
+            return s.replace("|", "/").strip()
         line = f"- {self.day.isoformat()}{_SEP}{self.time_label()}{_SEP}{clean(self.title)}{_SEP}{clean(self.location)}"
         options = []
         if self.repeat:
@@ -219,15 +223,13 @@ def parse_line(line: str) -> Event | None:
 def _read(path: Path) -> list[Event]:
     if not path.exists():
         return []
-    return [e for line in path.read_text(encoding="utf-8").splitlines() if (e := parse_line(line))]
+    # errors="replace": one bad byte (a hand-edited or damaged file) mustn't hide the whole calendar
+    return [e for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if (e := parse_line(line))]
 
 
 def _write(path: Path, heading: str, events: list[Event]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     body = "".join(e.to_line() + "\n" for e in sorted(events, key=lambda e: e.sort_key))
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(f"# {heading}\n\n{body}", encoding="utf-8")
-    tmp.replace(path)
+    atomic_write(path, f"# {heading}\n\n{body}")
 
 
 class CalendarStore:
@@ -260,8 +262,15 @@ class CalendarStore:
         """Events from subscribed Google / Outlook calendars (see core/calendar_sync.py)."""
         if not self.imported_dir.is_dir():
             return []
+        try:  # only the calendars listed in feeds.json: skips OneDrive conflict copies ("<id>-LAPTOP.md")
+            feeds = json.loads((self.dir / "feeds.json").read_text(encoding="utf-8"))
+            ids = {f["id"] for f in feeds if isinstance(f, dict) and "id" in f}
+        except (OSError, ValueError, TypeError):
+            ids = None
         out: list[Event] = []
         for path in sorted(self.imported_dir.glob("*.md")):
+            if ids is not None and path.stem not in ids:
+                continue
             try:
                 mtime = path.stat().st_mtime
             except OSError:
@@ -309,6 +318,29 @@ class CalendarStore:
         series = event.series()
         self.replace(series, replace(series, skips=tuple(sorted({*series.skips, event.day}))))
 
+    def _file_of(self, event: Event) -> tuple[Path, str]:
+        if event.repeat:
+            return self.recurring_path, "Repeating events"
+        return self._path(event.day.year, event.day.month), f"{event.day:%Y-%m}"
+
     def replace(self, old: Event, new: Event) -> None:
-        self.remove(old)
+        """Edit an event without ever losing it: one write when it stays in the same file (swapped in
+        place, keeping its position); otherwise the new copy is written first, then the old one removed
+        (and if that fails, the new copy is taken back out, so a failed save changes nothing)."""
+        old = old.series() if old.repeat else old
+        new = replace(new, origin=None)
+        (old_path, heading), (new_path, _) = self._file_of(old), self._file_of(new)
+        if old_path == new_path:
+            events = self.recurring() if old.repeat else _read(old_path)
+            if old in events:
+                events[events.index(old)] = new
+            else:
+                events.append(new)
+            _write(old_path, heading, events)
+            return
         self.add(new)
+        try:
+            self.remove(old)
+        except OSError:
+            self.remove(new)
+            raise

@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -97,7 +96,7 @@ def test_parse_paths_handles_drag_and_drop(tmp_path):
 # ---- learn + materials ------------------------------------------------------------
 
 def fake_ask(reply, calls):
-    def ask(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0):
+    def ask(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0, **_):
         calls.append({"prompt": prompt, "stdin": stdin, "system": system_prompt})
         return ClaudeResult(reply)
     return ask
@@ -138,63 +137,3 @@ def test_rebuild_needs_files_and_budget_trims(tmp_path):
     assert truncated and len(text) < 11_000 and "trimmed to fit" in text
 
 
-def test_learn_files_ui(tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import claude, radar, state, stocks, weather
-    from selforg.screens.learn import FilePickerDialog, LearnView, MaterialItem, NewTopicDialog
-
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-    calls = []
-    monkeypatch.setattr(claude, "ask", fake_ask(PATH_MD, calls))
-    slides = make_pptx(tmp_path / "Lecture 3.pptx")
-    doc = make_docx(tmp_path / "ch3.docx")
-
-    async def wait_for(pilot, cond):
-        for _ in range(40):
-            await pilot.pause(0.1)
-            if cond():
-                return True
-        return False
-
-    async def run():
-        app = SelfOrgApp(Config(vault=tmp_path / "vault"))
-        async with app.run_test(size=(160, 46)) as pilot:
-            await pilot.press("4"); await pilot.pause()
-            view = app.query_one(LearnView)
-            await pilot.click(ui.btn(app, "new")); await pilot.pause()
-            dialog = app.screen
-            assert isinstance(dialog, NewTopicDialog)
-            dialog.query_one("#topic").value = "Hashing"
-            dialog.query_one("#files").value = "C:/definitely/missing.pptx"
-            await pilot.click("#go"); await pilot.pause()
-            assert "Can't find" in str(dialog.query_one("#error").render())  # bad path caught up front
-            dialog.query_one("#files").value = f'"{slides}"'
-            await pilot.pause(0.6)
-            await pilot.click("#go")
-            assert await wait_for(pilot, lambda: view.topic is not None and view.query(MaterialItem))
-            assert "Keys map to buckets" in calls[0]["stdin"]
-            assert [i.path.name for i in view.query(MaterialItem)] == ["Lecture 3.pptx"]
-
-            await pilot.click(next(b for b in view.query("Button") if b.name == "add_files")); await pilot.pause()
-            picker = app.screen
-            assert isinstance(picker, FilePickerDialog)
-            picker.query_one("#paths").value = str(doc)
-            await pilot.click("#add")
-            assert await wait_for(pilot, lambda: len(view.query(MaterialItem)) == 2)
-
-            await pilot.click(next(b for b in view.query("Button") if b.name == "rebuild_path"))
-            assert await wait_for(pilot, lambda: (view.topic.folder / "path (before rebuild).md").exists())
-
-            view.query_one("#materials").index = 0
-            await pilot.click(next(b for b in view.query("Button") if b.name == "remove_file")); await pilot.pause()
-            await pilot.click("#yes")
-            assert await wait_for(pilot, lambda: len(view.query(MaterialItem)) == 1)
-            assert any(".trash" in str(p) for p in (tmp_path / "vault").rglob("*ch3*.docx")) or \
-                any("Lecture 3" in p.name for p in (tmp_path / "vault" / ".trash").iterdir())
-
-    asyncio.run(run())

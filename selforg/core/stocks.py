@@ -7,13 +7,13 @@ The watchlist is stored in the vault (<vault>/_watchlist.md) so it syncs too.
 
 from __future__ import annotations
 
-import json
 import re
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
+
+from selforg.core import net
+from selforg.core.files import atomic_write
 
 _URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=15m"
 _HEADERS = {"User-Agent": "Mozilla/5.0 (SelfOrg)"}
@@ -73,16 +73,12 @@ def parse_chart(symbol: str, data: dict) -> Quote:
 
 def fetch_quote(symbol: str, timeout: float = 8) -> Quote:
     """Blocking network call — run it in a worker thread."""
-    req = urllib.request.Request(_URL.format(symbol=quote(symbol)), headers=_HEADERS)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return parse_chart(symbol, json.load(resp))
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+        return parse_chart(symbol, net.get_json(_URL.format(symbol=quote(symbol)), timeout=timeout, headers=_HEADERS))
+    except net.HttpError as e:
+        if e.status == 404:
             return Quote(symbol, error="not found")
-        return Quote(symbol, error=f"HTTP {e.code}")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return Quote(symbol, error="offline")
+        return Quote(symbol, error=f"HTTP {e.status}" if e.status else "offline")
     except (ValueError, KeyError):
         return Quote(symbol, error="bad response")
 
@@ -121,8 +117,47 @@ class Watchlist:
         return out
 
     def save(self, symbols: list[str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         body = "".join(f"- {s}\n" for s in symbols)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(f"# Stock watchlist\n\n{body}", encoding="utf-8")
-        tmp.replace(self.path)
+        atomic_write(self.path, f"# Stock watchlist\n\n{body}")
+
+
+# ---- importing a brokerage positions file -------------------------------------------------
+# Fidelity: Accounts -> Positions -> Download gives "Portfolio_Positions_<date>.csv". It has a
+# Symbol column, plus rows that aren't stocks: money market / cash ("SPAXX**", "FCASH**"),
+# "Pending Activity", options (" -AAPL250117C150"), and a disclaimer at the end. Other
+# brokers' exports with a Symbol (or Ticker) column work too.
+
+SYMBOL_COLUMNS = ("symbol", "ticker", "ticker symbol")
+
+
+def symbols_from_positions(text: str) -> tuple[list[str], list[str]]:
+    """(tickers in file order, without repeats; things that were skipped) from a positions CSV."""
+    import csv
+
+    lines = text.lstrip("\ufeff").splitlines()
+    start = next((i for i, line in enumerate(lines)
+                  if any(c.strip().strip('"').lower() in SYMBOL_COLUMNS for c in line.split(","))), None)
+    if start is None:
+        raise ValueError("No Symbol column found. Download the positions file from Fidelity "
+                         "(Positions, then the download button) and pick that .csv.")
+    rows = csv.DictReader(lines[start:])
+    column = next(c for c in rows.fieldnames or [] if c.strip().lower() in SYMBOL_COLUMNS)
+    symbols, skipped = [], []
+    for row in rows:
+        raw = (row.get(column) or "").strip()
+        if not raw:
+            continue
+        if raw.endswith("*") or raw.startswith("-") or " " in raw:  # cash / money market, options, notes
+            skipped.append(raw)
+            continue
+        sym = raw.upper()
+        if re.fullmatch(r"[A-Z]{1,5}\.[A-Z]", sym):  # class shares: BRK.B is BRK-B on Yahoo
+            sym = sym.replace(".", "-")
+        try:
+            sym = normalize_symbol(sym)
+        except ValueError:
+            skipped.append(raw)
+            continue
+        if sym not in symbols:
+            symbols.append(sym)
+    return symbols, skipped

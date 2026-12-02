@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string"},
+          "kind": {"type": "string", "enum": ["assignment", "exam", "quiz", "reading", "office_hours", "class_change", "other"]},
+          "date": {"type": "string", "description": "YYYY-MM-DD, or \"\" when no day is said"},
+          "start": {"type": "string", "description": "HH:MM (24-hour), or \"\""},
+          "end": {"type": "string", "description": "HH:MM (24-hour), or \"\""},
+          "location": {"type": "string"},
+          "detail": {"type": "string"},
+          "quote": {"type": "string"},
+          "time": {"type": "string", "description": "the transcript timestamp, like [12:34]"}
+        },
+        "required": ["title", "kind", "date", "start", "end", "location", "detail", "quote", "time"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": false
+}

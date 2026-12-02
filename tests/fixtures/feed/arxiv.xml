@@ -1,0 +1,60 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/2ZO4rObaJH6isk5geLrKPT63WXc</id>
+  <title>arXiv Query: search_query=all:quantum AND all:error AND all:correction&amp;id_list=&amp;start=0&amp;max_results=3</title>
+  <updated>2026-11-29T19:29:30Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:quantum+AND+(all:error+AND+all:correction)&amp;start=0&amp;max_results=3&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>7893</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/1311.2485v2</id>
+    <title>Continuous-time quantum error correction</title>
+    <updated>2013-12-01T00:04:10Z</updated>
+    <link href="https://arxiv.org/abs/1311.2485v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1311.2485v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Continuous-time quantum error correction (CTQEC) is an approach to protecting quantum information from noise in which both the noise and the error correcting operations are treated as processes that are continuous in time. This chapter investigates CTQEC based on continuous weak measurements and feedback from the point of view of the subsystem principle, which states that protected quantum information is contained in a subsystem of the Hilbert space. We study how to approach the problem of constructing CTQEC protocols by looking at the evolution of the state of the system in an encoded basis in which the subsystem containing the protected information is explicit. This point of view allows us to reduce the problem to that of protecting a known state, and to design CTQEC procedures from protocols for the protection of a single qubit. We show how previously studied CTQEC schemes with both direct and indirect feedback can be obtained from strategies for the protection of a single qubit via weak measurements and weak unitary operations. We also review results on the performance of CTQEC with direct feedback in cases of Markovian and non-Markovian decoherence, where we have shown that due to the existence of a Zeno regime in non-Markovian dynamics, the performance of CTQEC can exhibit a quadratic improvement if the time resolution of the weak error-correcting operations is high enough to reveal the non-Markovian character of the noise process.</summary>
+    <category term="quant-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2013-11-11T16:34:10Z</published>
+    <arxiv:comment>22 pages, 3 figures, this is a chapter in the book "Quantum Error Correction", edited by Daniel A. Lidar and Todd A. Brun, (Cambridge University Press, 2013), at http://www.cambridge.org/us/academic/subjects/physics/quantum-physics-quantum-information-and-quantum-computation/quantum-error-correction</arxiv:comment>
+    <arxiv:primary_category term="quant-ph"/>
+    <arxiv:journal_ref>In "Quantum Error Correction", edited by Daniel A. Lidar and Todd A. Brun, (Cambridge University Press, 2013)</arxiv:journal_ref>
+    <author>
+      <name>Ognyan Oreshkov</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1610.04013v1</id>
+    <title>Entanglement-Assisted Quantum Error-Correcting Codes</title>
+    <updated>2016-10-13T10:31:34Z</updated>
+    <link href="https://arxiv.org/abs/1610.04013v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1610.04013v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We provide a self-contained introduction for entanglement-assisted quantum error-correcting codes in this book chapter.</summary>
+    <category term="quant-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2016-10-13T10:31:34Z</published>
+    <arxiv:comment>This is a chapter in the book "Quantum Error Correction", edited by Daniel A. Lidar and Todd A. Brun, (Cambridge University Press, 2013)</arxiv:comment>
+    <arxiv:primary_category term="quant-ph"/>
+    <arxiv:journal_ref>In "Quantum Error Correction", edited by Daniel A. Lidar and Todd A. Brun, Cambridge University Press, 2013 (ISBN: 9780521897877)</arxiv:journal_ref>
+    <author>
+      <name>Todd Brun</name>
+    </author>
+    <author>
+      <name>Min-Hsiu Hsieh</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.29983v1</id>
+    <title>Cqlib: A High-Performance Software Stack for Quantum Computing</title>
+    <updated>2026-11-23T03:48:06Z</updated>
+    <link href="https://arxiv.org/abs/2611.29983v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.29983v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper presents Cqlib, a high-performance software stack for quantum computing built around a unified quantum circuit model. Its native Rust core provides efficient implementations of circuit processing, quantum-state and operator computation, compilation, and optimization, while Python and C interfaces support algorithm development and system integration. Cqlib covers quantum program construction, simulation, analysis, compilation, device adaptation, and result processing under consistent program semantics. Through OpenQASM and the Quantum Control Instruction Set (QCIS), Cqlib supports program representation and hardware-oriented execution. Cqlib further provides backend interfaces for device execution, with Cqlib-Tianyan serving as one implementation for QCIS-compatible quantum hardware. Evaluations using parameterized compilation tasks from Benchpress and related tests show that Cqlib achieves good functional coverage, compilation correctness, and execution efficiency within the evaluated task scope. We develop Cqlib-Algorithm as a modular library of reusable operators and composable components for widely used quantum algorithms, including quantum search, phase estimation, and variational algorithms, with additional support for error mitigation. To complement these building blocks with domain-specific workflows, we further develop Cqlib-VQE, Cqlib-QAOA, and Cqlib-QML for application-level studies in quantum chemistry, combinatorial optimization, and quantum machine learning, respectively. Cqlib also integrates source-grounded Skills and MCP-based tools to support agent-assisted program generation, backend execution, and result-guided workflow refinement. Overall, Cqlib provides a unified and extensible software foundation that connects quantum algorithm development, simulation, compilation, and execution on QCIS-compatible quantum hardware.</summary>
+    <category term="quant-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-23T03:48:06Z</published>
+    <arxiv:comment>32 pages, 6 figures. A general-purpose and extensible software framework for quantum computing</arxiv:comment>
+    <arxiv:primary_category term="quant-ph"/>
+    <author>
+      <name> Tianyan Quantum Group</name>
+    </author>
+  </entry>
+</feed>

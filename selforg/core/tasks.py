@@ -5,20 +5,37 @@ One file per day at <vault>/_tasks/YYYY-MM-DD.md, e.g.
     # 2026-11-10
     - [ ] Finish lab report !high due:2026-11-12
     - [x] Read chapter 4
+    - [ ] Pack for the trip
+      - [x] Toothbrush
+      - [ ] Phone charger
 
+A task can have a checklist: indented checkboxes right under it are its items (plain text).
 Plain files keep the vault Obsidian-compatible and sync cleanly across machines.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
+from selforg.core.files import atomic_write
+
 PRIORITIES = ("high", "normal", "low")
 _LINE_RE = re.compile(r"^\s*- \[( |x|X)\] (.*)$")
+_ITEM_RE = re.compile(r"^(?:\t| {2,})[-*] \[( |x|X)\] (.*)$")  # indented: an item of the task above
 _FILE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
+
+
+@dataclass
+class SubItem:
+    """One line of a task's checklist, e.g. "Toothbrush" under "Pack for the trip"."""
+    text: str
+    done: bool = False
+
+    def to_line(self) -> str:
+        return f"  - [{'x' if self.done else ' '}] {self.text}"
 
 
 @dataclass
@@ -28,6 +45,7 @@ class Task:
     priority: str = "normal"
     due: date | None = None
     source: str = ""  # where it came from, e.g. a Canvas item key (stored as "canvas:<key>")
+    items: list[SubItem] = field(default_factory=list)  # its checklist (indented lines under it)
 
     def body(self) -> str:
         """Task text plus tokens, without the checkbox (used for editing)."""
@@ -42,6 +60,10 @@ class Task:
 
     def to_line(self) -> str:
         return f"- [{'x' if self.done else ' '}] {self.body()}"
+
+    def to_lines(self) -> list[str]:
+        """The task's line, then one indented line per checklist item."""
+        return [self.to_line()] + [i.to_line() for i in self.items]
 
 
 def _parse_due(token: str, ref: date) -> date | None:
@@ -83,6 +105,18 @@ def parse_line(line: str) -> Task | None:
     return task
 
 
+def parse_lines(lines: list[str]) -> list[Task]:
+    """A day file's tasks, with indented checkboxes attached as the items of the task above."""
+    tasks: list[Task] = []
+    for line in lines:
+        if (m := _ITEM_RE.match(line)) and tasks:
+            if text := m.group(2).strip():
+                tasks[-1].items.append(SubItem(text, m.group(1) in "xX"))
+        elif task := parse_line(line):
+            tasks.append(task)
+    return tasks
+
+
 class TaskStore:
     def __init__(self, vault: Path):
         self.dir = vault / "_tasks"
@@ -96,8 +130,7 @@ class TaskStore:
         today = today or date.today()
         path = self.path_for(day)
         if path.exists():
-            lines = path.read_text(encoding="utf-8").splitlines()
-            return [t for line in lines if (t := parse_line(line))]
+            return parse_lines(path.read_text(encoding="utf-8").splitlines())
         if day == today and (prev := self._latest_before(day)):
             carried = [t for t in self.load(prev, today) if not t.done]
             if carried:
@@ -110,7 +143,7 @@ class TaskStore:
         path = self.path_for(day)
         if not path.exists():
             return (0, 0)
-        tasks = [t for line in path.read_text(encoding="utf-8").splitlines() if (t := parse_line(line))]
+        tasks = parse_lines(path.read_text(encoding="utf-8").splitlines())  # (checklist items don't count)
         done = sum(t.done for t in tasks)
         return (len(tasks) - done, done)
 
@@ -126,9 +159,8 @@ class TaskStore:
             return cached[1]
         latest: dict[tuple[str, date], Task] = {}
         for path in files:  # oldest first, so later copies override
-            for line in path.read_text(encoding="utf-8").splitlines():
-                task = parse_line(line)
-                if task and task.due:
+            for task in parse_lines(path.read_text(encoding="utf-8").splitlines()):
+                if task.due:
                     latest[(task.text.lower(), task.due)] = task
         out: dict[date, list[Task]] = {}
         for task in latest.values():
@@ -138,11 +170,8 @@ class TaskStore:
         return out
 
     def save(self, day: date, tasks: list[Task]) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        content = f"# {day.isoformat()}\n\n" + "".join(t.to_line() + "\n" for t in tasks)
-        tmp = self.path_for(day).with_suffix(".tmp")
-        tmp.write_text(content, encoding="utf-8")
-        tmp.replace(self.path_for(day))  # atomic: never leaves a half-written file to sync
+        content = f"# {day.isoformat()}\n\n" + "".join(line + "\n" for t in tasks for line in t.to_lines())
+        atomic_write(self.path_for(day), content)  # never leaves a half-written file to sync
 
     def _latest_before(self, day: date) -> date | None:
         if not self.dir.is_dir():

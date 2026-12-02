@@ -58,8 +58,9 @@ def available() -> bool:
 
 
 def ask(prompt: str, *, stdin: str, system_prompt: str, model: str = "sonnet",
-        json_schema: dict | None = None, timeout: int = DEFAULT_TIMEOUT) -> ClaudeResult:
-    """One headless request. Raises ClaudeError with a readable message on failure."""
+        json_schema: dict | None = None, timeout: int = DEFAULT_TIMEOUT, purpose: str = "") -> ClaudeResult:
+    """One headless request. Raises ClaudeError with a readable message on failure.
+    `purpose` names the feature asking (e.g. "flashcards"); the test fakes answer by it."""
     exe = find_claude()
     if exe is None:
         raise ClaudeError("Claude Code isn't installed or isn't on PATH. Install it from "

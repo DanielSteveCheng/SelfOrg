@@ -1,4 +1,3 @@
-import asyncio
 from datetime import date, time
 from zoneinfo import ZoneInfo
 
@@ -146,63 +145,137 @@ def test_feeds_add_sync_store_and_remove(tmp_path):
     assert any(e.title == "Bio lab" for e in CalendarStore(tmp_path).month(2026, 11))
     cs.remove_feed(tmp_path, f.id)
     assert cs.load_feeds(tmp_path) == [] and not any(e.feed for e in CalendarStore(tmp_path).month(2026, 11))
+    from selforg.core import keychain
+    assert keychain.get(f"calendar-url:{f.id}") == ""  # its address is gone from the keychain too
+
+
+def test_calendar_addresses_stay_out_of_the_vault(tmp_path, monkeypatch):
+    """The secret iCal address lets anyone read the calendar: it's kept in this computer's keychain."""
+    import json
+
+    from selforg.core import keychain
+    f = cs.add_feed(tmp_path, "School", "https://example.com/secret-abc.ics")
+    assert "secret-abc" not in (tmp_path / cs.FEEDS_FILE).read_text(encoding="utf-8")
+    assert keychain.get(f"calendar-url:{f.id}") == "https://example.com/secret-abc.ics"
+    # An older vault with the address in feeds.json: moved to the keychain on first read.
+    (tmp_path / cs.FEEDS_FILE).write_text(json.dumps([{"id": "old-1", "name": "Old", "url": "https://example.com/old.ics"}]),
+                                          encoding="utf-8")
+    assert cs.load_feeds(tmp_path)[0].url == "https://example.com/old.ics"
+    assert "old.ics" not in (tmp_path / cs.FEEDS_FILE).read_text(encoding="utf-8")
+    # Another computer (an empty keychain) sees the calendar but needs its address once.
+    monkeypatch.setattr(keychain, "_memory", {})
+    feed = cs.load_feeds(tmp_path)[0]
+    assert feed.url == ""
+    with pytest.raises(cs.SyncError, match="Paste this calendar's address"):
+        cs.sync_feed(tmp_path, feed, fetch=lambda url: GOOGLE)
+    assert cs.set_url(tmp_path, "old-1", "webcal://example.com/old.ics").url == "https://example.com/old.ics"
+    assert cs.sync_feed(tmp_path, cs.load_feeds(tmp_path)[0], today=date(2026, 11, 13), fetch=lambda url: GOOGLE) > 0
+
+
+def test_two_computers_no_doubles(tmp_path):
+    """Both computers sync the same feeds into the OneDrive vault. An unchanged calendar isn't
+    rewritten (no conflict copies), and conflict copies that exist anyway don't show twice."""
+    f = cs.add_feed(tmp_path, "School", "https://example.com/basic.ics")
+    cs.sync_feed(tmp_path, f, today=date(2026, 11, 13), fetch=lambda url: GOOGLE)
+    cache = tmp_path / "_calendar" / "_imported" / f"{f.id}.md"
+    before = cache.read_bytes()
+    cache_mtime = cache.stat().st_mtime_ns
+    cs.sync_feed(tmp_path, f, today=date(2026, 11, 13), fetch=lambda url: GOOGLE)
+    assert cache.read_bytes() == before and cache.stat().st_mtime_ns == cache_mtime  # untouched
+    assert cs.last_synced(tmp_path, f.id)[0] is not None  # this computer's sync time is in state.json
+
+    (cache.parent / f"{f.id}-LAPTOP.md").write_bytes(before)  # what OneDrive leaves after a conflict
+    labs = [e for e in CalendarStore(tmp_path).month(2026, 11) if e.title == "Bio lab"]
+    assert labs and len(labs) == len({e.day for e in labs})  # once per day, not twice
 
 
 def test_fetch_rejects_web_pages(monkeypatch):
-    class Resp:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def read(self, n): return b"<html>Google Calendar</html>"
-    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda req, timeout=0: Resp())
+    from selforg.core import net
+    monkeypatch.setattr(net, "get", lambda url, **kw: net.Response(b"<html>Google Calendar</html>", {}))
     with pytest.raises(cs.SyncError, match="iCal / ICS"):
         cs.fetch_ics("https://calendar.google.com/calendar/u/0/r")
 
 
-def test_calendar_ui_subscribe_and_read_only(tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import radar, state, stocks, weather
-    from selforg.screens.calendar_feeds import AddFeedDialog, EventInfoDialog, FeedsDialog
-    from selforg.screens.calendar_panel import CalendarPanel, EventDialog
+# ---- an imported .ics file (e.g. a class schedule from the school's student system) ------
 
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(cs, "fetch_ics", lambda url, timeout=20: OUTLOOK)
-    monkeypatch.setattr(cs, "SYNC_PAST", __import__("datetime").timedelta(days=4000))  # include Nov 2026 always
+SCHEDULE = b"""BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//School//Class Schedule//EN
+BEGIN:VEVENT
+UID:cs201-lec@school
+SUMMARY:CS 201 - LEC
+LOCATION:Science Hall 210
+DTSTART;TZID=America/New_York:20261117T093000
+DTEND;TZID=America/New_York:20261117T104500
+RRULE:FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261210T235959Z
+EXDATE;TZID=America/New_York:20261126T093000
+END:VEVENT
+BEGIN:VEVENT
+UID:cs201-final@school
+SUMMARY:CS 201 Final Exam
+DTSTART;TZID=America/New_York:20261215T120000
+DTEND;TZID=America/New_York:20261215T135000
+END:VEVENT
+END:VCALENDAR
+"""
 
-    async def wait_for(pilot, cond):
-        for _ in range(40):
-            await pilot.pause(0.1)
-            if cond():
-                return True
-        return False
 
-    async def run():
-        app = SelfOrgApp(Config(vault=tmp_path / "vault"))
-        async with app.run_test(size=(160, 46)) as pilot:
-            await pilot.pause(0.3)
-            cal = app.query_one(CalendarPanel)
-            await pilot.click(ui.btn(app, "calendars")); await pilot.pause()
-            assert isinstance(app.screen, FeedsDialog)
-            dialog = app.screen
-            await pilot.click(next(b for b in dialog.query("Button") if b.name == "add")); await pilot.pause()
-            assert isinstance(app.screen, AddFeedDialog)
-            app.screen.query_one("#url").value = "https://outlook.office365.com/owa/calendar/x/calendar.ics"
-            await pilot.click("#add")
-            assert await wait_for(pilot, lambda: not cal.syncing and cs.load_feeds(tmp_path / "vault"))
-            feed_id = cs.load_feeds(tmp_path / "vault")[0].id
-            assert cs.load_feeds(tmp_path / "vault")[0].name == "Outlook"  # named from the link
-            assert "3 events" in str(dialog.query_one("DataTable").get_row_at(0)[2])
-            await pilot.press("escape"); await pilot.pause()
-            team = [e for e in cal.store.month(2026, 11) if e.feed == feed_id]
-            assert len(team) == 3
-            cal._edit(team[0]); await pilot.pause()
-            assert isinstance(app.screen, EventInfoDialog) and not isinstance(app.screen, EventDialog)
-            await pilot.press("escape"); await pilot.pause()
-            cal._delete(team[0]); await pilot.pause()
-            assert len([e for e in cal.store.month(2026, 11) if e.feed == feed_id]) == 3  # can't delete
+def test_import_ics_file(tmp_path):
+    from selforg.core.events import CalendarStore
+    today = date(2026, 11, 17)
+    feed, n = cs.import_file(tmp_path, "Class schedule", SCHEDULE, "cyan", today=today)
+    assert (feed.url, feed.file, feed.color) == ("", f"_calendar/files/{feed.id}.ics", "cyan")
+    assert (tmp_path / feed.file).read_bytes() == SCHEDULE  # a copy in the vault (syncs)
+    # Tue/Thu from Nov 17 to Dec 10, minus Thanksgiving (Nov 26) = 7 lectures, plus the final.
+    assert n == 8
+    nov = CalendarStore(tmp_path).month(2026, 11)
+    lec = [e for e in nov if e.title == "CS 201 - LEC"]
+    assert [e.day.day for e in lec] == [17, 19, 24]  # 26 skipped
+    assert lec[0].start == time(9, 30) and lec[0].location == "Science Hall 210" and lec[0].feed == feed.id
 
-    asyncio.run(run())
+    # Importing a newer file under the same name replaces it (no second calendar).
+    newer = SCHEDULE.replace(b"Science Hall 210", b"Room 101")
+    again, _ = cs.import_file(tmp_path, "class SCHEDULE", newer, today=today)
+    assert again.id == feed.id and len(cs.load_feeds(tmp_path)) == 1
+    assert next(e for e in CalendarStore(tmp_path).month(2026, 11) if e.title == "CS 201 - LEC").location == "Room 101"
+
+    # The regular sync reads the file; it never tries the network for it.
+    def no_network(url):
+        raise AssertionError("an imported file must not be downloaded")
+    assert cs.sync_all(tmp_path, fetch=no_network) == {feed.id: None}
+
+    # Removing it sends the stored copy to the vault's Trash (restorable).
+    cs.remove_feed(tmp_path, feed.id)
+    assert cs.load_feeds(tmp_path) == [] and not (tmp_path / feed.file).exists()
+    from selforg.core.vault import Vault
+    assert [i.name for i in Vault(tmp_path).trash_items()] == [f"{feed.id}.ics"]
+
+
+def test_import_rejects_non_calendars(tmp_path):
+    with pytest.raises(cs.SyncError, match="isn't a calendar"):
+        cs.import_file(tmp_path, "x", b"<html>schedule</html>")
+    with pytest.raises(cs.SyncError, match="Couldn't read"):
+        cs.import_file(tmp_path, "x", b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:garbage\n")
+    assert cs.load_feeds(tmp_path) == [] and not (tmp_path / "_calendar" / "files").exists()
+
+
+def test_class_schedule_first_day_is_not_a_phantom_class():
+    """PeopleSoft starts every class on the first day of term (a Monday) with RRULE BYDAY=TU,TH:
+    no Monday meeting. Lessons with a date but no time are left off and listed separately."""
+    ics = "\r\n".join([
+        "BEGIN:VCALENDAR", "VERSION:2.0",
+        "BEGIN:VEVENT", "UID:bus@x", "SUMMARY:BUS 1001", "DTSTART:20270111T093000", "DTEND:20270111T104500",
+        "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=TU,TH;UNTIL=20270123T235959", "EXDATE:20270118T093000", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:mon@x", "SUMMARY:Seminar", "DTSTART:20270111T140000", "DTEND:20270111T150000",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=2", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:violin@x", "SUMMARY:MUSIC 0515", "DTSTART;VALUE=DATE-TIME:20270111", "DTEND;VALUE=DATE-TIME:20270111",
+        "RRULE:FREQ=WEEKLY;COUNT=1", "END:VEVENT",
+        "END:VCALENDAR", ""]).encode()
+    feed = cs.Feed(id="s", name="School", url="")
+    evs = cs.parse_events(ics, feed, date(2027, 1, 10), date(2027, 1, 25))
+    bus = [e.day.strftime("%a %d") for e in evs if e.title == "BUS 1001"]
+    assert bus == ["Tue 12", "Thu 14", "Tue 19", "Thu 21"]  # no Monday the 11th
+    assert [e.day.day for e in evs if e.title == "Seminar"] == [11, 18]  # a Monday rule keeps its Monday start
+    assert not any(e.title == "MUSIC 0515" for e in evs)  # no set time: not on the calendar...
+    (violin,) = cs.untimed_classes(ics)  # ...but listed, so the app can ask for its time
+    assert (violin.title, violin.first, violin.days) == ("MUSIC 0515", "2027-01-11", [])

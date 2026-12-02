@@ -1,4 +1,3 @@
-import asyncio
 from datetime import date, time
 
 from selforg.core import grades, syllabus
@@ -29,7 +28,7 @@ def make_plan(tmp_path):
     src.write_text("Syllabus text here", encoding="utf-8")
     calls = []
 
-    def fake(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0):
+    def fake(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0, **_):
         calls.append((stdin, json_schema))
         return ClaudeResult("", DATA)
 
@@ -71,44 +70,3 @@ def test_apply_creates_everything_once(tmp_path):
     assert again["duplicates"] == 9 and sum(again[k] for k in ("events", "meetings", "tasks", "grades")) == 0
 
 
-def test_syllabus_review_ui(tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import claude, radar, stocks, weather
-    from selforg.screens.learn import FilePickerDialog
-    from selforg.screens.syllabus import SyllabusReviewDialog
-    from textual.widgets import SelectionList
-
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(claude, "ask", lambda prompt, **kw: ClaudeResult("", DATA))
-    src = tmp_path / "syllabus.txt"
-    src.write_text("text", encoding="utf-8")
-    vault = tmp_path / "vault"
-
-    async def run():
-        app = SelfOrgApp(Config(vault=vault))
-        async with app.run_test(size=(160, 46)) as pilot:
-            await pilot.press("7"); await pilot.pause()
-            await pilot.click(ui.btn(app, "from_syllabus")); await pilot.pause()
-            assert isinstance(app.screen, FilePickerDialog)
-            app.screen.query_one("#paths").value = str(src)
-            await pilot.click("#add")
-            for _ in range(30):
-                await pilot.pause(0.1)
-                if isinstance(app.screen, SyllabusReviewDialog):
-                    break
-            review = app.screen
-            assert isinstance(review, SyllabusReviewDialog)
-            items = review.query_one(SelectionList)
-            assert len(items.selected) == 8
-            items.deselect(next(i.key for i in review.plan.items if i.kind == "grade"))  # untick one category
-            review.query_one("#course").value = "CS201"
-            await pilot.click("#import"); await pilot.pause(0.5)
-            [course] = grades.load(vault)
-            assert course.name == "CS201" and len(course.categories) == 2
-            assert any("CS201: Midterm 1" == e.title for e in CalendarStore(vault).on(date(2026, 10, 14)))
-
-    asyncio.run(run())

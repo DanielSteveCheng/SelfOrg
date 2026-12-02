@@ -1,16 +1,21 @@
 """Grade tracker: weighted categories, current grade, and what you need on the rest.
 
 Stored in <vault>/_grades.json (syncs like everything else):
-    [{"name": "CS201", "target": "A", "categories": [
+    [{"name": "CS201", "target": "A", "term": "Fall 2026", "archived": false, "categories": [
         {"name": "Exams", "weight": 50, "drop_lowest": 0,
          "scores": [{"name": "Midterm", "earned": 82, "possible": 100, "date": "2026-10-15"}]}]}]
+
+Classes are grouped by term (semester). A term is just the classes' shared "term" text, so
+there's no separate list to keep in sync; archiving a term archives each of its classes.
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
+
+from selforg.core.files import atomic_write_json, read_json
 
 GRADES_FILE = "_grades.json"
 # Default US letter scale: minimum percentage for each letter.
@@ -59,6 +64,8 @@ class Course:
     name: str
     categories: list[Category] = field(default_factory=list)
     target: str = "A"
+    term: str = ""  # e.g. "Fall 2026" ("" = no term yet)
+    archived: bool = False  # a finished term: kept, out of the way, not synced or reviewed
 
     def total_weight(self) -> float:
         return sum(c.weight for c in self.categories)
@@ -81,6 +88,28 @@ class Course:
             return None
         earned = sum(c.weight * c.average() for c in self.categories if c.average() is not None)
         return (target_pct * total - earned) / rest
+
+
+def current_term(courses: list[Course]) -> str:
+    """The term new classes join: the newest (last added) term that isn't archived."""
+    return next((c.term for c in reversed(courses) if not c.archived), "")
+
+
+def term_name(day: date) -> str:
+    """A name for the term around `day`: Spring (Jan–May), Summer (Jun–Jul), Fall (Aug–Dec)."""
+    season = "Spring" if day.month <= 5 else "Summer" if day.month <= 7 else "Fall"
+    return f"{season} {day.year}"
+
+
+def check_names(courses: list[Course]) -> None:
+    """Class names identify classes (Canvas links, syllabus imports), so they must be unique."""
+    seen: dict[str, Course] = {}
+    for c in courses:
+        if (other := seen.get(c.name.casefold())) is not None:
+            where = f" (in {other.term})" if other.term else ""
+            raise GradeError(f"There's already a class called {other.name}{where}. "
+                             "Give this one a different name, e.g. with the term.")
+        seen[c.name.casefold()] = c
 
 
 def letter(pct: float | None) -> str:
@@ -123,10 +152,7 @@ def explain(course: Course) -> list[str]:
 # ---- storage ----------------------------------------------------------------------
 
 def load(vault_root: Path) -> list[Course]:
-    try:
-        raw = json.loads((vault_root / GRADES_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    raw = read_json(vault_root / GRADES_FILE, [])
     courses = []
     for c in raw if isinstance(raw, list) else []:
         try:
@@ -134,17 +160,15 @@ def load(vault_root: Path) -> list[Course]:
                              [Score(s["name"], float(s["earned"]), float(s["possible"]), s.get("date", ""))
                               for s in k.get("scores", [])], int(k.get("drop_lowest", 0)))
                     for k in c.get("categories", [])]
-            courses.append(Course(c["name"], cats, c.get("target", "A")))
+            courses.append(Course(c["name"], cats, c.get("target", "A"), str(c.get("term") or ""),
+                                  bool(c.get("archived", False))))
         except (KeyError, TypeError, ValueError):
             continue
     return courses
 
 
 def save(vault_root: Path, courses: list[Course]) -> None:
-    path = vault_root / GRADES_FILE
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps([asdict(c) for c in courses], indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(vault_root / GRADES_FILE, [asdict(c) for c in courses])
 
 
 def parse_number(text: str, what: str) -> float:

@@ -29,9 +29,11 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
+from selforg.core import keychain, local, net
+from selforg.core.files import atomic_write_json, read_json
 from selforg.core.tasks import Task, TaskStore
 
-SETTINGS_PATH = Path.home() / ".selforg" / "canvas.json"
+SETTINGS_FILE = "canvas.json"  # in ~/.selforg (core/local.py): per computer, never in the vault
 SNAPSHOT = Path("_canvas") / "items.json"
 LEAD_DAYS = 7  # put an assignment on your list this many days before it's due
 PAST = timedelta(days=14)  # also fetch recently due items (to catch missing / late work)
@@ -60,21 +62,22 @@ class Settings:
         return bool(self.url and self.token)
 
 
+TOKEN_SECRET = "canvas-token"  # in the OS keychain (core/keychain.py); canvas.json keeps only the address
+
+
 def load_settings(path: Path | None = None) -> Settings:
-    path = path or SETTINGS_PATH
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        return Settings(str(raw.get("url", "")), str(raw.get("token", "")))
-    except (OSError, ValueError, AttributeError):
-        return Settings()
+    path = path or local.path(SETTINGS_FILE)
+    raw = read_json(path, {})
+    raw = raw if isinstance(raw, dict) else {}
+    if raw.get("token"):  # saved before the keychain: move it there, and out of the file
+        keychain.put(TOKEN_SECRET, str(raw["token"]))
+        atomic_write_json(path, {"url": str(raw.get("url", ""))})
+    return Settings(str(raw.get("url", "")), keychain.get(TOKEN_SECRET))
 
 
 def save_settings(settings: Settings, path: Path | None = None) -> None:
-    path = path or SETTINGS_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(asdict(settings), indent=2), encoding="utf-8")
-    tmp.replace(path)
+    keychain.put(TOKEN_SECRET, settings.token)
+    atomic_write_json(path or local.path(SETTINGS_FILE), {"url": settings.url})
 
 
 def normalize_url(url: str) -> str:
@@ -94,23 +97,21 @@ def normalize_url(url: str) -> str:
 
 def fetch_json(url: str, token: str) -> tuple[object, str | None]:
     """GET one page. Returns (json, next page url or None)."""
-    req = urllib.request.Request(url, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/json", "User-Agent": "SelfOrg Canvas sync"})
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            body = resp.read().decode("utf-8")
-            link = resp.headers.get("Link", "")
-    except urllib.error.HTTPError as err:
-        if err.code == 401:
+        resp = net.get(url, timeout=20, headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/json", "User-Agent": "SelfOrg Canvas sync"})
+    except net.HttpError as err:
+        if err.status == 401:
             raise CanvasError("Canvas rejected the token. It may have expired: make a new one in "
                               "Canvas → Account → Settings.") from err
-        if err.code == 403:
+        if err.status == 403:
             raise CanvasError("Canvas refused access (403). Your school may block personal tokens.") from err
-        if err.code == 404:
+        if err.status == 404:
             raise CanvasError("Not found (404). Check the Canvas address.") from err
-        raise CanvasError(f"Canvas error {err.code}.") from err
-    except (urllib.error.URLError, TimeoutError, OSError) as err:
-        raise CanvasError(f"Couldn't reach Canvas ({getattr(err, 'reason', err)}).") from err
+        if err.status:
+            raise CanvasError(f"Canvas error {err.status}.") from err
+        raise CanvasError(f"Couldn't reach Canvas ({err.reason or err}).") from err
+    body, link = resp.text(), resp.headers.get("Link", "")
     try:
         data = json.loads(body.removeprefix("while(1);"))
     except ValueError as err:
@@ -245,12 +246,8 @@ def load_snapshot(vault: Path) -> Snapshot:
 
 
 def save_snapshot(vault: Path, snap: Snapshot) -> None:
-    path = vault / SNAPSHOT
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"synced": snap.synced, "items": [asdict(i) for i in snap.items],
-                               "added": snap.added}, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(vault / SNAPSHOT, {"synced": snap.synced, "items": [asdict(i) for i in snap.items],
+                                         "added": snap.added})
 
 
 # ---- sync -------------------------------------------------------------------------

@@ -20,6 +20,7 @@ from pathlib import Path
 
 from selforg.core import claude, grades
 from selforg.core.events import CalendarStore, Event, make_event
+from selforg.core.files import atomic_write
 from selforg.core.materials import extract_text
 from selforg.core.tasks import Task, TaskStore
 
@@ -148,7 +149,7 @@ def read_syllabus(file: Path, model: str, today: date | None = None, ask=None) -
     text = extract_text(file)
     today = today or date.today()
     request = f"Today's date: {today.isoformat()}\nFile name: {file.name}\n\nSyllabus text:\n\n{text[:120_000]}"
-    result = ask("Extract the course information from the syllabus on stdin.", stdin=request,
+    result = ask("Extract the course information from the syllabus on stdin.", purpose="syllabus", stdin=request,
                  system_prompt=PROMPT.read_text(encoding="utf-8"), model=model, json_schema=SCHEMA)
     if not isinstance(result.structured, dict):
         raise SyllabusError("Claude couldn't read that syllabus. Try again.")
@@ -213,7 +214,7 @@ def apply(vault_root: Path, plan: Plan, chosen: set[str], course: str | None = N
         courses = grades.load(vault_root)
         target = next((c for c in courses if c.name.lower() == course.lower()), None)
         if target is None:
-            target = grades.Course(course)
+            target = grades.Course(course, term=grades.current_term(courses))
             courses.append(target)
         for item in grade_items:
             if any(c.name.lower() == item.data["category"].lower() for c in target.categories):
@@ -244,5 +245,5 @@ def _write_summary(vault_root: Path, plan: Plan, course: str, folder: str | None
     if weights:
         lines += ["## Grading", ""] + [f"- {i.data['category']}: {i.data['weight']:g}%" for i in weights] + [""]
     note = target / f"{safe} - syllabus summary.md"
-    note.write_text("\n".join(lines), encoding="utf-8")
+    atomic_write(note, "\n".join(lines))
     return note

@@ -1,1152 +1,500 @@
 # SelfOrg
 
-A terminal app for running your day: a daily to-do list, an Obsidian-style notes
-vault, Claude-powered study guides and flashcards, and guided learning paths for
-new skills.
+A desktop app for running your school day: tasks and a calendar, an Obsidian-style notes
+vault, Claude-made study guides, flashcards and cheat sheets, learning paths with a tutor,
+lecture recording with live transcripts, and a grade tracker that reads Canvas.
 
-Everything you write is stored as plain Markdown files in a **vault** folder. That
-folder can live in OneDrive (or any synced folder), so the same tasks and notes show
-up on every computer. You can also open the vault in Obsidian.
+- **Your data is plain files.** Everything lives as Markdown and JSON in a **vault** folder that you
+  choose. Put it in any synced folder (OneDrive, Dropbox, Google Drive, iCloud Drive, or the free
+  Syncthing) and the same tasks and notes show up on every computer. You can open it in Obsidian too.
+- **Claude features use your Claude subscription.** They run [Claude Code](https://claude.com/claude-code)
+  in the background (`claude -p`), so there's no separate API bill.
+- **How it's built:** an Electron + React window over a local Python engine (`selforg/`). The engine
+  listens only on your own computer. No account, no server, no telemetry: see [PRIVACY.md](PRIVACY.md)
+  for exactly what leaves your computer, and when.
 
-> **Status:** early development. All seven tabs (**Today**, **Notes**, **Study**, **Learn**, **Map**, **Ask**, **Grades**) work.
-> See the [Roadmap](#roadmap) for what's next.
+> **Status:** in active development. Next: a one-click Windows installer with automatic
+> updates ([plan](docs/packaging-plan.md)), then an iPhone version ([plan](docs/mobile-plan.md)).
 
 ---
 
-## Installation
+## Install
 
-### Requirements
+1. Download **`SelfOrg-Setup-x.y.z.exe`** from the latest
+   [release](https://github.com/DanielSteveCheng/SelfOrg/releases/latest) and run it. It installs for your
+   Windows account only (no admin rights) and adds Start menu and desktop shortcuts. It brings its own
+   Python, so you don't need Python, Node or Git.
+   - The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC" the first
+     time: click **More info → Run anyway**.
+2. For the Claude features, install [Claude Code](https://claude.com/claude-code) and log in once (`claude` in
+   a terminal). They use your Claude subscription, so there's no separate API bill. Everything else works without it.
+3. Start SelfOrg. The first time, it asks **where to keep your vault**: it lists the sync folders it finds on
+   this computer (OneDrive, Dropbox, Google Drive, iCloud Drive, Syncthing's `Sync` folder) plus Documents
+   (this computer only), or **Choose another folder…** (`o`). Pick one with the arrow keys and `Enter`, or
+   double-click it.
 
-| Requirement | Why | Check |
-|---|---|---|
-| Python 3.11+ | runs the app | `python --version` |
-| Git | download and update the app | `git --version` |
-| [Claude Code](https://claude.com/claude-code) (logged in) | AI features (study guides, flashcards, tutor), from step 3 on | `claude --version` |
+Uninstalling (Windows Settings → Apps) removes the app only: your vault and settings stay.
 
-The AI features run Claude Code in headless mode (`claude -p`). They use your existing
-Claude subscription, so there is no separate API bill.
+**Try it with sample data** (from a source copy, see Development): `selforg --sample-data` adds three sample classes with notes, decks,
+cheat sheets, guides and Learn skills. `selforg --remove-sample-data` removes exactly what it added.
 
-### Install (Windows, PowerShell)
+### A second computer (e.g. your laptop)
 
-```powershell
-git clone <your-repo-url> SelfOrg
-cd SelfOrg
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -e .
-```
+Your data is in the vault, not the app folder. So on the laptop:
+1. Install SelfOrg there too.
+2. Make sure your sync service (OneDrive, Dropbox, Google Drive, iCloud Drive or Syncthing) has synced the
+   vault folder to this computer.
+3. Start SelfOrg and pick that folder when it asks (it's marked **existing vault** when it's in a sync folder
+   it found; otherwise **Choose another folder…**). To change it later, edit `vault` in the settings file
+   (**⚙ Settings → General → This computer**) and restart.
+4. Log in to Claude Code there (`claude` once), and in Settings → **Study & Learn** click **Install / update skills**.
+5. Paste your Canvas token again (Settings → Today → **Canvas settings…**), and each subscribed calendar's
+   secret link (**Calendars…** → **Paste address…**). Secrets are stored per computer, never in the vault.
 
-If PowerShell blocks `Activate.ps1`, run this once:
-`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
-
-### Install (macOS / Linux)
-
-```bash
-git clone <your-repo-url> SelfOrg && cd SelfOrg
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
-```
-
-### Run
-
-```powershell
-selforg                 # with the venv active
-python -m selforg       # same thing
-selforg --vault D:\TestVault   # use a different vault for this run only
-selforg --dev                  # dev mode: extra testing tools (see "Weather animations")
-selforg --config               # open this computer's settings file
-selforg --install-skills       # add the flashcards + cheat sheet skills to Claude Code
-selforg --sample-data          # add sample notes, study material and Learn skills to try things out
-selforg --remove-sample-data   # remove exactly what --sample-data added
-```
-
-### Setting up a second computer (e.g. your laptop)
-
-Your data isn't in the app folder. It lives in your **vault** folder, which syncs through
-OneDrive (see [Using it on multiple computers](#using-it-on-multiple-computers)). So a
-second computer only needs the app plus three quick steps:
-
-1. **Install** the app as above (`git clone` … `pip install -e .`).
-2. **Make sure OneDrive is signed in** with the same account and has finished syncing the
-   `SelfOrg Vault` folder.
-3. **Run `selforg --config`** once to create this computer's settings, then check:
-   - `vault` points at the synced folder. On Windows the default (`OneDrive\SelfOrg Vault`)
-     is usually right. **On a Mac**, OneDrive lives somewhere else, e.g.
-     `vault = "/Users/you/Library/CloudStorage/OneDrive-Personal/SelfOrg Vault"`.
-     If this is wrong, the app starts with an empty vault.
-   - `name = "Daniel"` for the greeting, and optionally `weather_location`.
-4. **For the AI features:** install Claude Code on this computer, run `claude` once to
-   log in, then run `selforg --install-skills` so Claude Code has the flashcard and cheat
-   sheet skills here too.
-
-| Shared through the vault (same on every computer) | Per computer (not synced) |
+| Synced through the vault | Per computer (`~/.selforg/`) |
 |---|---|
-| Notes, tasks, calendar events (including repeats and colors), stock watchlist, study guides, flashcard decks **and your review progress**, cheat sheets, Learn paths and tutor chats, your custom weather animations | `~/.selforg/config.toml` (vault path, name, weather location, units, refresh rates) and `~/.selforg/state.json` (radar on/off, calendar view) |
-
-**Optional: make `selforg` work from any terminal without activating the venv.**
-Install it with [pipx](https://pipx.pypa.io):
-
-```powershell
-pip install --user pipx
-pipx install -e .
-```
+| Notes, tasks, calendar events and subscriptions, Canvas items, grades, watchlist, study material and **review progress**, Learn paths and chats, recordings, your weather animations | `config.toml` (vault path, name, weather, units, notifications, Claude model, tabs turned off), `state.json` (theme, calendar view, radar, Ask's default, Feed view), `canvas.json` (Canvas address) and `feed_items.json` (articles the Feed found). The Canvas token, the OpenAlex key and your calendars' secret links are in Windows Credential Manager, not in a file. |
 
 ---
 
 ## Using SelfOrg
 
-### Mouse or keyboard: use whichever you like
+**Mouse or keyboard, your choice.** Every action has a button (hover for its key) and a key.
+Plain-letter keys work when you're not typing in a box; press `Esc` to leave a box.
 
-Everything can be done with either the mouse or the keyboard:
-
-- **Tabs** at the top: click to switch.
-- **Toolbar buttons** on each tab: click to act. Hover over a button to see its keyboard shortcut.
-- **Shortcut bar** at the bottom: each entry is also clickable.
-- **Dialogs** have OK / Cancel (or Yes / No) buttons.
-- **Scrolling**: the mouse wheel works in every list, the editor and the preview.
-
-Clicking a button doesn't move the cursor out of the list or editor you were in.
-
-### Tabs
-
-| Key | Tab |
+| Key | |
 |---|---|
-| `1` | **Today**: to-do list, calendar and stock tickers |
-| `2` | **Notes**: folder tree and editor |
-| `3` | **Study**: study guides, flashcards (with spaced-repetition review), cheat sheets |
-| `4` | **Learn**: learning paths for new skills + a tutor chat |
-| `5` | **Map**: the knowledge web connecting everything (2D here, 3D in your browser) |
-| `6` | **Ask**: ask questions about your notes; Claude answers with citations |
-| `7` | **Grades**: track scores by weighted category, see your grade and what you need |
-| `Ctrl+P` | Command palette (search every command, change theme) |
-| `Ctrl+Q` | Quit (saves any unsaved note first) |
+| `1`–`7` | Tabs: **Today**, **Notes**, **Study**, **Learn**, **Map**, **Grades**, **Feed** (numbered in order among the tabs you have on) |
+| `Ctrl+,` or **⚙** | Settings |
+| **A− / A+**, **☾ / ☀** | Text size, dark / light (top right) |
+
+The window has no Windows title bar. Drag the tab bar's empty space to move it, double-click it to
+maximize, and use **— ☐ ✕** at the top right. Deleting things shows **Undo** for a few seconds.
 
 ### Today
 
-```
-┌────────────────────────────────┬──────────────────────────────────────┐
-│ Good evening, Daniel           │ Calendar · November 2026             │
-│ Tuesday, November 10 · ...     │  Sun Mon Tue Wed Thu Fri Sat         │
-│ ☁ 52°F Overcast   ┌─────────┐  │   1   2   3   4   5   6   7          │
-│ H 58° L 44° · 20% │         │  │  ...  10 ●●○ 11  ...                 │
-│ Raleigh, NC       │  radar  │  │ Events today: 14:00 CS201 lecture    │
-│  .-~~~~-.  .-~~~~ │    ·    │  ├──────────────────────────────────────┤
-│ (________)(______ │         │  │ Stocks · updated 10:42               │
-│   | ' |  ' |  '   └─────────┘  │ AAPL  350.69  ▲ +8.32  +2.43%  ▁▃▆█  │
-├────────────────────────────────┤                                      │
-│ Tasks                          │                                      │
-│ [ ] Lab report !!              │                                      │
-│ [x] Read ch. 4                 │                                      │
-└────────────────────────────────┴──────────────────────────────────────┘
-```
+Tasks and the calendar always show **the same day**. These keys work anywhere on the tab:
 
-The tasks and the calendar always show **the same day**. Click a day in the calendar,
-or press `[` / `]`, and the task list moves to that day too.
-
-These keys work anywhere on the Today tab (outside text boxes):
-
-| Key | Action |
-|---|---|
-| `[` / `]` | Previous / next day |
-| `{` / `}` | Previous / next month |
-| `t` | Back to today |
-| `c` | New calendar event on the selected day |
-| `v` | Cycle the calendar view: Day → Week → Month |
-| `w` | Show / hide the weather radar |
-
-Each panel also has its own keys, which work when you've clicked into it.
-
-#### Greeting, weather and radar (top left)
-
-- **Greeting** changes with the time of day. It updates by itself every minute.
-
-  | Time | Greeting |
-  |---|---|
-  | 5am–noon | Good morning |
-  | noon–5pm | Good afternoon |
-  | 5pm–10pm | Good evening |
-  | 10pm–midnight | Good night |
-  | midnight–5am | Burning the midnight oil |
-
-  Your name comes from `name` in the [settings file](#settings-file).
-- **Weather** shows the current temperature and conditions ("feels like" when it differs
-  by 3° or more), today's high and low, the chance of rain, and the place. It refreshes
-  every 30 minutes. **Click it** to refresh now.
-- **Radar**, to the right of the weather, is a small precipitation map centered on
-  you. The white dot is your location, and colors go from green (light rain) through
-  yellow to red (heavy). It shows roughly 250 km around you and updates every 10 minutes.
-  - **Click the radar** to open the full, animated radar map in your browser.
-  - **Press `w`** (outside a text box) to show or hide it. Your choice is remembered.
-  - In a small window the radar hides itself so the task list has room. Make the window
-    bigger, at least about 125×34, to see it again.
-- **Weather animation**, under the weather report, is a small looping scene for the
-  current conditions: twinkling stars on a clear night, the sun and a bird on a clear
-  day, drifting clouds, fog, rain, snow, or a thunderstorm with lightning. It stretches
-  to fill the space and uses the panel's own background. You can replace any of them
-  with your own; see [Weather animations](#weather-animations).
-
-Weather comes from [Open-Meteo](https://open-meteo.com), radar from
-[RainViewer](https://www.rainviewer.com), and the radar's background map from Esri.
-All are free and need no account.
-
-**Location.** If `weather_location` is empty, your location is estimated from your
-internet connection, which can be off, for example on a VPN or a campus network. To
-fix it, set your city, e.g. `weather_location = "Raleigh, NC"`, or exact coordinates
-such as `"35.78,-78.64"`.
-
-#### Tasks (left)
-
-| Mouse | Action |
-|---|---|
-| Click `[ ]` | Mark done / not done |
-| Click a task | Select it |
-| Double-click a task | Edit it |
-| Toolbar | Add · Done · Edit · Priority · Up · Down · Delete · **Review** (weekly review, see below) · **Canvas** (see below). In a narrow window the buttons switch to short labels such as `+`, `✓` and `↑`. |
-
-| Key | Action |
-|---|---|
-| `a` | Jump to the "add task" box |
-| `Enter` | Add the task (or save an edit) |
-| `Esc` | Leave the input box and go back to the list (cancels an edit) |
-| `↑` / `↓` | Select a task |
-| `Space` | Mark done / not done |
-| `e` | Edit the selected task |
-| `d` | Delete the selected task |
-| `p` | Change priority: normal → low → high → normal |
-| `Shift+↑` / `Shift+↓` | Move the task up / down |
-| `i` | Open the **Canvas** window |
-| `o` | Open the selected Canvas task in your browser |
-
-**Task syntax.** Type these anywhere in a task:
-
-```
-Finish lab report !high due:tomorrow
-Email professor !low
-Problem set 5 due:2026-11-20
-```
-
-- `!high` / `!low` sets the priority. High-priority tasks show a red `!!`.
-- `due:today`, `due:tomorrow`, or `due:YYYY-MM-DD` sets a due date. Overdue tasks show in red.
-
-**Carry-over.** The first time you open a new day, unfinished tasks from your most
-recent earlier day are copied into it. The old day's file is left unchanged as history.
-
-**Due dates on the calendar.** Every unfinished task with a `due:` date also shows on the
-calendar on that day as a red **⚑ Due: …** item (all-day), even if the task sits on another
-day's list. Carried-over copies count once. It disappears when you tick the task done.
-Clicking it jumps to that day; edit the task itself in the task list.
-
-**Canvas (assignments from your professors).** SelfOrg can read your Canvas To Do list
-(the same list as the Canvas planner) and turn it into tasks. It only reads: nothing is
-ever sent or submitted to Canvas.
-
-*Set up once per computer:*
-1. In Canvas, open **Account → Settings**, scroll to **Approved Integrations** and click
-   **+ New Access Token**. Name it "SelfOrg", leave the expiry blank (or pick a date), and
-   copy the token. If you don't see the button, your school has turned tokens off.
-2. In SelfOrg, click **Canvas** on the task list (or press `i`). Enter your Canvas address
-   (the one in your browser, e.g. `school.instructure.com`) and paste the token.
-3. Click **Save & sync**.
-
-The token is stored only on this computer, in `~/.selforg/canvas.json`, never in the
-synced vault. On your laptop, paste it again (or make a second token).
-
-*What happens:*
-- Every unfinished assignment, quiz or discussion due in the **next 7 days**, or already
-  overdue, is added to **today's task list** once, as e.g. `CS 201: HW 3` with its due
-  date and a `◆Canvas` mark. Assignments Canvas flags as **missing** get high priority.
-- When you submit it (or it's graded, excused, or marked done in Canvas), the task is
-  **ticked automatically** on the next sync.
-- If you delete a Canvas task, it isn't added again.
-- The **calendar** shows every Canvas item on its due date: orange ◆ for to do, red for
-  missing, green ✓ for done. Click one to see it, with an **Open in Canvas** button.
-- It syncs when SelfOrg starts and every 30 minutes. **Sync now** in the Canvas window
-  does it right away. That window also lists everything coming up; double-click a row,
-  or press Enter, to open it in Canvas.
-- **Disconnect** forgets the token on this computer. Your tasks stay.
-
-**Weekly review.** Click **Review** on the task list. Claude looks at your week:
-- tasks done, overdue and due soon
-- upcoming events and exams
-- flashcards reviewed
-- notes you edited
-- grades and Learn progress
-
-It then writes a short review: how the week went, what needs attention, what to focus on, and
-a day-by-day plan for the next 7 days. The note is saved in `Reviews/` (e.g. "2026-W46 review")
-and opens in Notes, with the raw numbers at the bottom. If Claude isn't available, you still
-get the numbers. A notification reminds you on Sunday evenings.
-
-**Notifications.** While SelfOrg is running, it shows Windows notifications for:
-- each timed event, **10 minutes before** (including Google / Outlook events)
-- the **tasks due today** (plus how many are overdue), once a day at **8:00**, or when you
-  open the app after that
-- your **weekly review**, on Sunday evening
-
-Each one is shown once, even if you restart the app. On Windows they appear under
-"Windows PowerShell", because that's what shows them, so no extra install is needed. Change
-the timing or turn them off in the [settings file](#settings-file) with `notifications`,
-`remind_minutes_before` and `task_reminder_time`. On a Mac they use Notification Center.
-
-#### Calendar (top right)
-
-The calendar has three views. Switch between them with the **Day · Week · Month**
-buttons at the top right (the current one is highlighted), or press `v` to cycle through
-them. Your choice is remembered. **‹ / ›** move back or forward by a day, week or month
-depending on the view.
-
-| | Month view | Week view | Day view |
+| Key | Action | Key | Action |
 |---|---|---|---|
-| **Click** | Select that day (tasks follow) | Click a day's column or header to select it | Click an empty time to **start a new event** there (1 hour long) |
-| **Double-click** | Open that day's **day view** | Open that day's **day view** | — |
-| **Click an event** | Double-click it in the list under the grid to edit | Click its block to **edit** | Click its block to **edit** |
+| `[` / `]` | previous / next day | `t` | back to today |
+| `{` / `}` | previous / next month | `c` | new event on the selected day |
+| `v` | Day → Week → Month view | `w` | show / hide the weather radar |
 
-**Day and week views** work like Google Calendar:
-- Hours run down the left side in half-hour rows. Scroll with the mouse wheel. The view
-  opens just before your first event, or at 8:00.
-- Each event is a **colored block** whose height matches its length. An event without an
-  end time shows as 1 hour.
-- Events that overlap sit **side by side**, but only for the stretch where they actually
-  overlap.
-- A **red line** marks the current time on today's column.
-- **All-day events** appear in a strip at the bottom, labeled "All day · …".
-- Clicking a block opens the edit form, which also has a **Delete** button. Repeating
-  events ask whether to delete just that day or every repeat.
+#### Tasks
 
-**Month view:**
-- **Click a day** to select it. Today has a soft yellow background, and the selected
-  day uses your accent color.
-- Each day cell shows:
+Type a task in the box at the top and press Enter. Add these anywhere in it:
+`!high` / `!low` (priority), `due:today`, `due:tomorrow` or `due:2026-12-01`.
 
-  | Marker | Meaning |
-  |---|---|
-  | `●` (yellow) | One dot per **open task** on that day |
-  | `○` (green) | One per **finished task** |
-  | `+3` | More tasks than fit (dots stop at 5) |
-  | **Colored day number** | The day has **events**. The color comes from its first event. |
-  | Second line | Preview of the first event's title, plus `+2` if there are more |
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `a` | add a task | `p` | priority: normal → low → high |
+| `Space` | done / not done (or click the box) | `Shift+↑/↓` | move (or **drag** the task) |
+| `e` / `Enter`, double-click | edit | `l` | add a checklist item |
+| `d` / `Delete` | delete (with Undo) | `i` / `o` | Canvas window / open the task in Canvas |
 
-  Hover over a day for the full list of its tasks and events. The dots update as
-  soon as you add or finish a task.
-- The selected day's events are listed under the grid. Each shows its color `■`,
-  and repeating events show `↻ Every week` and so on. **Double-click an event** to edit it.
-- Toolbar: **+ Event** · **Edit** · **Delete** · **<** / **>** (previous/next month) · **Today**
+- **Checklists:** a task can have its own list, e.g. *Pack for the trip* → *Toothbrush*, *Charger*.
+  Select the task, click the bullet-list icon (or `l`), type an item and press Enter; the box stays
+  open for the next one, `Esc` when done. The task shows progress like **☑ 2/5**. Double-click an
+  item (or focus it and press `e`) to edit; **✕** / `Delete` removes it.
+  Ticking the task folds its list (unticking opens it), and so does ticking every item. The arrow at
+  the right of the task (or `→` / `←`) opens or folds a list by hand.
+- **Carry-over:** the first time you open a new day, unfinished tasks (with their checklists) from your
+  last day are copied in. The old day's file stays as history.
+- **Due dates** show how long you have, counted from today: **due Nov 24 · 2 days left** (orange when
+  2 days or fewer), **due today**, or **· 3 days late** in red. They also show on the calendar as red
+  **⚑ Due:** items until you tick the task.
+- **Weekly review** (the calendar-check icon): Claude looks at your week (tasks, events, flashcards,
+  notes edited, grades, Learn progress) and writes a review and a day-by-day plan to
+  `Reviews/<year>-W<nn> review.md`. You get a reminder on Sunday evenings.
 
-The event form asks for:
-- **Title**
-- **Date**: for a repeating event, the first day it happens
-- **Start / end time** (24-hour, e.g. `14:00`). Leave the start empty for an all-day event.
-- **Repeat**: does not repeat, or every day, week, month or year. The **until** box
-  is an optional last date. Leave it empty to repeat forever.
-- **Location** (optional) and **color**: magenta (default), red, orange, yellow,
-  green, cyan, blue or purple
+#### Calendar
 
-If something is wrong, such as an end time before the start time, the form says so.
+- **Day · Week · Month** at the top right (or `v`); **‹ ›** step by that unit. Your choice is remembered.
+- **New event:** **+ Event**, `c`, drag across the day or week view, or click an empty time in the day view.
+  Events have a title, date, start/end (empty start = all day), a repeat (daily, weekly, monthly, yearly,
+  optionally until a date), a location and a color.
+- **Edit:** click an event (`Tab` moves between events; `Enter` / `e` edit, `d` delete). Deleting a
+  repeating event asks: **only this day** or **all repeats**.
+- **Month view** shows a dot per task on each day: yellow for open, green for done.
+- Weeks start on Sunday.
 
-**Repeating events**
-- **Editing** any occurrence changes the whole series. The form shows the series'
-  first date and its rule.
-- **Deleting** asks: **Only this day** (skips just that date) or **All repeats**.
-- Monthly events on the 29th–31st skip months without that day. Yearly events on
-  Feb 29 only appear in leap years.
+**Google Calendar and Outlook (read-only).** **Calendars…** → **+ Add calendar**, paste the private
+link, pick a name and color.
+- *Google:* calendar.google.com → ⚙ Settings → your calendar → **Integrate calendar** →
+  **Secret address in iCal format**.
+- *Outlook:* ⚙ Settings → Calendar → **Shared calendars** → **Publish a calendar** (Can view all
+  details) → copy the **ICS** link.
 
-| Key (with the event list selected) | Action |
-|---|---|
-| `n` | New event |
-| `e` / `Enter` | Edit the selected event |
-| `d` / `Delete` | Delete the selected event (asks first) |
-| `o` / `a` | In the repeat-delete popup: only this day / all repeats |
+They sync on start-up and every 30 minutes (**Sync now** for right away), with repeats and time zones
+handled. Keep the links private: anyone with one can read that calendar. That's why SelfOrg keeps
+them in Windows Credential Manager on this computer, not in the vault: your list of calendars syncs,
+but on another computer each one shows **address needed on this computer** until you click
+**Paste address…** (or press `a`) and paste its link once.
 
-Weeks start on Sunday. To start on Monday, change `WEEK_START` at the top of
-`selforg/screens/calendar_panel.py`. The task-dot colors and the exact terminal
-shade of each event color are also set there (`OPEN_STYLE`, `DONE_STYLE`, `COLOR_STYLES`).
+**Class schedule files (.ics).** Many student systems (PeopleSoft and others) export your schedule
+as an `.ics` file. In **Calendars…** click **Import .ics file…** (or press `i`, or drop the file on the
+window). A copy is kept in the vault, so it syncs. Next term, use **Replace…** on it.
+- Classes you're enrolled in that have **no set time** (lessons "to be arranged") aren't put on the
+  calendar. Right after the import, SelfOrg lists them and offers **Add times…** for each (a weekly event
+  through the end of term); skip any you've already scheduled. Later: **N without times…** on that calendar.
+- Schedule exports often start every class on the first day of term; SelfOrg only puts a class on the
+  days its schedule says, so there's no stray first-day meeting.
 
-#### Google Calendar and Outlook
+#### Canvas
 
-Your Google and Outlook calendars can show up in SelfOrg alongside your own events, each
-in its own color. Click **Calendars** (⟳) on the calendar toolbar → **+ Add calendar**, paste
-the calendar's private link, give it a name and color, and click **Add and sync**.
+SelfOrg reads your Canvas To Do list and turns it into tasks. It only reads; nothing is sent to Canvas.
+1. In Canvas: **Account → Settings → Approved Integrations → + New Access Token**. Copy it.
+2. In SelfOrg: the Canvas icon on the task list (or `i`). Enter your Canvas address
+   (e.g. `school.instructure.com`), paste the token, **Save & sync**.
 
-**Where to find the link:**
-- **Google Calendar** (calendar.google.com on a computer): ⚙ **Settings** → under
-  "Settings for my calendars" click the calendar → **Integrate calendar** → copy
-  **Secret address in iCal format**. Repeat for each calendar you want, e.g. School, Work.
-- **Outlook / Microsoft 365** (outlook.com or outlook.office.com): ⚙ **Settings** →
-  **Calendar** → **Shared calendars** → under "Publish a calendar" choose the calendar and
-  **Can view all details** → **Publish** → copy the **ICS** link.
+- Anything due in the next 7 days (or overdue) is added to today's list once, marked **◆ Canvas**.
+  Missing work gets high priority. It's ticked automatically once you submit it.
+- The calendar shows every Canvas item on its due date: orange to do, red missing, green done.
+- Syncs on start-up and every 30 minutes. The token stays on this computer, in Windows Credential Manager.
 
-How it works:
-- **Read-only.** Events from these calendars can't be edited or deleted in SelfOrg. Clicking
-  one shows its details. Change it in Google / Outlook and SelfOrg picks it up on the next sync.
-- **Syncing.** On start-up (if it's been more than 15 minutes) and every 30 minutes after that.
-  **Sync now** in the Calendars window refreshes immediately. Events from about 3 months ago
-  to a year ahead are copied.
-- **Repeats and time zones are handled:** repeating events, skipped and moved occurrences,
-  all-day and multi-day events, events past midnight, and calendars in other time zones
-  (shown in your computer's local time).
-- **Shared across computers.** Your subscriptions are saved in the vault
-  (`_calendar/feeds.json`), and the downloaded copies in `_calendar/_imported/`.
-- **Remove** stops showing a calendar. Nothing is deleted in Google / Outlook.
-- **Keep the links private.** Anyone with a secret address can read that calendar. If one
-  leaks, use "Reset" next to it in Google (or unpublish it in Outlook), then add the new link.
+#### Weather, radar and stocks
 
-Events you create in SelfOrg don't appear in Google / Outlook yet (two-way sync is on the
-[Roadmap](#roadmap)).
-
-#### Stocks (bottom right)
-
-Your watchlist shows each ticker's price, the day's change, percent change, and a
-mini chart of today's trading. Green means up and red means down. Prices refresh
-every 60 seconds, which you can change in the [settings](#settings-file).
-
-| Toolbar button | Key | Action |
-|---|---|---|
-| + Add | `n` / `+` | Add tickers. Separate several with spaces or commas, e.g. `NVDA, TSLA, ^GSPC, BTC-USD`. |
-| Remove | `d` / `Delete` | Remove the selected ticker (asks first) |
-| Refresh | `r` | Fetch prices now |
-| Open | `o` | Open the selected ticker on Yahoo Finance in your browser |
-
-Index symbols start with `^` (e.g. `^GSPC` for the S&P 500). Crypto uses `-USD`
-(e.g. `BTC-USD`). The first time you run the app, the watchlist starts with SPY, AAPL and MSFT.
-
-Quotes come from Yahoo Finance's free public data and may be delayed about 15 minutes.
-They need an internet connection. If one can't be fetched, its row shows `offline` or
-`not found` instead of a price.
+- **Greeting and weather** (from [Open-Meteo](https://open-meteo.com)): temperature, conditions,
+  high/low and chance of rain. Click it to refresh. Set your city in Settings → Today if the
+  automatic location is off (VPNs and campus networks can confuse it).
+- **Weather animation:** a small scene for the conditions, such as stars (with the occasional shooting star),
+  sun, clouds, rain, snow or a thunderstorm. You can [replace any scene](#weather-animations).
+- **Radar** ([RainViewer](https://www.rainviewer.com)): rain near you. Click it for the full map in
+  your browser; `w` hides it. It hides itself in a narrow window.
+- **Stocks** (Yahoo Finance, may be 15 minutes delayed): price, change and a mini chart. Keys: `n` / `+`
+  add (several at once: `NVDA, TSLA, ^GSPC, BTC-USD`), `d` remove, `r` refresh, `o` / `Enter` open on
+  Yahoo, `i` **import from Fidelity**: in Fidelity open **Positions** → download (.csv), then pick that
+  file. Every ticker you hold is added once; cash, money market, options and pending activity are skipped.
 
 ### Notes
 
-The folder tree is on the left and the note is on the right. Click a note to open it.
-You can edit it straight away, and it **autosaves** one second after you stop typing.
+The folder tree is on the left and the note on the right. Notes **autosave** a second after you stop typing.
 
-| Toolbar button | Key (in the tree) | Action |
-|---|---|---|
-| + Note | `n` | New note in the selected folder. Type `Sub/Name` to create subfolders at the same time. |
-| + Folder | `f` | New folder in the selected folder |
-| Rename/Move | `r` | Rename the selected item. Changing its folder part moves it, e.g. `Classes/CS201/lec4`. |
-| Delete | `x` / `Delete` | Move it to the **Trash**. Nothing is permanently deleted. |
-| Trash | `t` | Open the Trash: restore deleted items, or send them to the Recycle Bin (see below) |
-| Search | `/` or `Ctrl+F` | Search all note names and contents. Click a result, or use ↓ then Enter. |
-| Tags | `#` | Browse your **#tags** and the notes that use them (see below) |
-| Export | | Save the open note as **Word**, **PDF** or a **web page** (see below) |
-| Syllabus | | **Import a syllabus**: Claude adds its dates, tasks and grading (see [Grades](#grades)) |
-| Guide | `g` | Claude makes a **study guide** from the selected note or folder (see [Study](#study)). A short form opens first, where you can add **Notes for Claude**. |
-| Cards | `c` | Claude makes **flashcards** from the selected note or folder (same form) |
-| Sheet | `s` | Claude makes a printable **cheat sheet**. You pick the size and sides first. |
-| Organize | | Claude tidies up the **open note** and shows a preview next to it first (see below) |
-| Edit/Preview | `Ctrl+R` | Switch between editing and the rendered Markdown view |
-| Save | `Ctrl+S` | Save now (normally not needed) |
+| Key (in the tree) | Action | Key (in the tree) | Action |
+|---|---|---|---|
+| `n` | new note (`Sub/Name` makes folders too) | `/`, `Ctrl+F` | search all notes |
+| `f` | new folder | `#` | browse #tags |
+| `r` | rename / move (change the folder part) | `t` | Trash |
+| `x` / `Delete` | delete (to the Trash, with Undo) | `g` / `c` / `s` | Claude: study guide / flashcards / cheat sheet |
+| `Esc` | select nothing, so new items go to the top level | | |
 
-Rename and Delete act on the item highlighted in the tree. If nothing is highlighted,
-they act on the open note.
+New notes and folders go in the selected folder. Click the empty space below the tree to select
+nothing. **Drag** notes and folders onto a folder (or onto the empty space) to move them.
 
-**Formatting.** The editor works like a normal word processor. Use the formatting bar
-above the note (↶ Undo, ↷ Redo, **B**, *I*, • List, 1. List, → Indent, ← Outdent, Heading, Live) or these keys:
+**The editor** works like a word processor, with a formatting bar above the note.
 
-| Key (in the editor) | Action |
-|---|---|
-| `Ctrl+B` | **Bold** the selected text. With nothing selected, start typing bold. Press again to remove it. |
-| `Ctrl+T` | *Italic*. (`Ctrl+I` can't be used because terminals send it as Tab.) |
-| `Ctrl+L` | Bullet list on/off for the current or selected lines |
-| `Tab` / `Shift+Tab` | Indent / outdent. On a bullet, this nests it under the one above. |
-| `Enter` in a list | Starts the next bullet, number, or `[ ]` checkbox. Enter on an empty bullet ends the list, or steps out one level if it's nested. |
-| `Esc` | Back to the folder tree |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo (formatting too). Also the ↶ / ↷ buttons. |
-| `Ctrl+A` | Select all |
-| `Shift`+arrows | Select by character / line |
-| `Ctrl+Shift+←` / `→` | Select word by word |
-| `Ctrl+Shift+↑` / `↓` | Select line by line (same as `Shift+↑/↓`) |
-| `Ctrl+Shift+Home` / `End` | Select to the start / end of the note |
-| `Ctrl+↑` / `↓`, `Ctrl+Home` / `End` | Move line by line / to the start or end of the note |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `Ctrl+B` / `Ctrl+I` | bold / italic | `Ctrl+R` | edit ↔ rendered preview |
+| `Ctrl+L` | bullet list | `Ctrl+S` | save now (rarely needed) |
+| `Tab` / `Shift+Tab` | indent / outdent (nests bullets) | `Ctrl+Shift+M` | record a lecture |
+| `Enter` in a list | next bullet / number / checkbox | `Ctrl+J` | Ask your notes |
+| `Esc` | back to the tree | `Ctrl+Z` / `Ctrl+Y` | undo / redo |
 
-**Live preview (like Obsidian).** Lines you're *not* editing hide the Markdown symbols and
-show the formatting:
+- **Live preview (like Obsidian):** lines you're not editing hide the Markdown symbols. Headings,
+  **bold**, lists, checkboxes (click to tick), tables, links and `#tags` all show formatted.
+  **Live** on the formatting bar turns it off.
+- **Links:** `[[Note name]]` or `[[Folder/Note|text]]`. Click to open; a missing note is created.
+- **Organize:** Claude tidies a messy note (title, sections, bullets, bold key terms, keeping every
+  fact and your wording). You see it side by side first: **Accept** (Ctrl+Z undoes it) or **Save as new**.
+- **Export:** Word (.docx), PDF (needs Edge or Chrome) or a web page.
+- **Two computers:** if a note changed on another computer while you had it open, both versions are
+  kept (theirs as `Name (synced copy …).md`).
+- **Trash:** deleted things go to the vault's `.trash` (synced). The Trash window restores them to
+  where they were, or sends them to the Windows Recycle Bin.
 
-| You type | You see |
-|---|---|
-| `**bold**` / `*italic*` / `~~old~~` | **bold** / *italic* / ~~old~~ |
-| `# Heading` / `## Subheading` | a colored heading, no `#` |
-| `- item` | • item |
-| `- [ ] task` / `- [x] task` | ☐ task / ☑ ~~task~~ |
-| `[[Other note]]`, `[text](https://…)` | an underlined link |
-| `` `code` `` / `> quote` | shaded code / ▌ quote |
-| `# Title` (top-level) | a **centered**, underlined title |
-| a Markdown table (`\| a \| b \|` rows) | a **boxed table** with aligned columns and a bold header row |
-| `---` | a line across the full width |
+#### Ask your notes
 
-The line with your cursor (or any lines you've selected) switches back to the raw text so
-you can edit it exactly. When you edit any row of a table, the whole table shows raw so the
-`|` columns line up while you type. The editor also has page margins, like the rendered preview. Clicking a previewed line puts the cursor on the character you
-clicked. When you click away from the editor, every line is previewed. Code blocks
-(between ` ``` ` lines) always stay raw. Click **Live** on the formatting bar to turn live
-preview off or on (remembered on this computer).
+Click the **speech bubble** at the bottom right of Notes (or `Ctrl+J`). Ask in plain English, e.g.
+*"what did lecture 4 say about load factor?"*. Claude answers **only from your vault** and cites
+sources like **[1]**. Click a citation to open the note at that spot, right beside the chat.
+- **What it searches:** by default the **open note's folder** (shown above the chat). Click that, or
+  **⋯ → Search in…**, to pick **All notes** or any folders. Or just ask: *"search all my notes"*.
+- **⤢** expands the chat to the whole tab; `Esc` shrinks it back. **⋯** also has **Save answer as a
+  note** (`Ctrl+S`, into `Ask/`) and **New chat**.
+- It searches notes, study guides, cheat sheets, Learn paths and your Learn files (slides and PDFs,
+  by page). The search runs on your computer and sends Claude only the best ~12 excerpts.
 
-Notes are still saved as standard Markdown (`.md`), so the formatting also shows in
-Preview (`Ctrl+R`), in Obsidian, and when Claude makes study material from them.
+#### Recording lectures
 
-**Trash.** Deleting anything in the app (a note, folder, study material or Learn skill) moves
-it to the vault's Trash, a hidden `.trash` folder that syncs to your other computers. Click
-**Trash** on the Notes toolbar (or press `t` in the folder tree) to see everything there,
-with where it was and when it was deleted:
-
-| Button | Key | Action |
-|---|---|---|
-| Restore | `r` | Put the selected item back **where it was**. If something with that name is already there, the restored copy is named "… (restored)". |
-| Send to Recycle Bin | `d` / `Delete` | Remove the selected item from the vault, into this computer's **Windows Recycle Bin** (the Trash on a Mac) |
-| Empty trash | `Shift+E` | Send everything in the Trash to the Recycle Bin (asks first) |
-
-Items sent to the Recycle Bin disappear from the vault on every computer (OneDrive syncs the
-removal), but you can still recover them from the Windows Recycle Bin, or for 30 days from
-the OneDrive recycle bin at onedrive.com. Items deleted before this feature existed don't
-have their original folder recorded, so they're restored to the top of the vault.
-
-**Organize a messy note.** Open a note you wrote in a hurry and click **Organize**. Claude
-rewrites it with a title, sections, bullets, numbered steps and **bold** key terms. It
-keeps every fact, your exact vocabulary terms, your `[[links]]` and your checkboxes, and
-only fixes obvious typos. The result appears in a **preview panel to the right of your
-note** (about 15–40 seconds), so you can compare them side by side:
-
-| Button | Action |
-|---|---|
-| ✓ Accept | Replace your note with Claude's version. It's a normal edit, so **Ctrl+Z / ↶ Undo** brings your original back. |
-| Save as new | Keep your note unchanged and save Claude's version next to it as "<name> (organized).md" |
-| ↻ Try again | Ask for another version |
-| ✕ Close | Discard Claude's version |
-
-Nothing changes until you click Accept or Save as new. If you edit the note while Claude is
-working, Accept asks before replacing it. The instructions Claude follows are in
-`selforg/prompts/organize_note.md`, which you can edit.
-
-**Tags.** Type `#something` anywhere in a note to tag it, e.g. `#exam`, `#confusing` or
-`#cs201/midterm` (letters, numbers, `-`, `_` and `/`). In the editor tags show as colored
-chips. Click **Tags** (or press `#` in the folder tree) to see every tag with how many notes
-use it. Pick one to list its notes, then double-click a note (or press Enter) to open it at
-the tagged line. Tags also appear on the [Map](#map-knowledge-web) as `#` hubs. Headings
-(`# Title`), links like `page#section`, and code are never mistaken for tags.
-
-**Exporting.** Open a note and click **Export**, then choose the format and folder (default:
-Downloads). The file opens when it's done, and existing files are never overwritten (a
-copy gets "(2)").
-- **Word (.docx)**: an editable document with real headings, bullet and numbered lists,
-  bold and italic, tables, quotes and ☐ / ☑ checkboxes.
-- **PDF**: a clean, print-ready page. It's made by Edge or Chrome in the background, so one
-  of them must be installed.
-- **Web page (.html)**: the same look; open it in any browser.
-
-`[[links]]` become their plain text in exports.
-
-**Linking notes.** Write `[[Note name]]` or `[[Folder/Note name|link text]]`. In preview,
-click the link to jump to that note. If the note doesn't exist yet, it is created.
-
-**Editing on two computers.** If a note was changed on another computer (synced via
-OneDrive) while you had it open, saving keeps both versions. The other computer's
-version is saved as `Name (synced copy <date>).md` next to your note.
-
-Folders and files whose names start with `.` or `_` (such as `_tasks` and `.trash`) are
-hidden from the tree because the app uses them internally.
-
----
+**🎙 Record** on a note (or `Ctrl+Shift+M`). A **transcript box** fills in live, about every 10
+seconds, while you keep typing elsewhere in the note.
+- **Stop** saves the audio next to the note (`audio/`, about 0.25 MB a minute).
+- Click a timestamp like **[12:34]** to play from there.
+- **✨ Notes with Claude** turns the transcript into organized notes that cite the timestamps.
+  At the same time, Claude:
+  - **looks for anything to schedule**: assignments, due dates, quizzes, exams, readings, office hours, class
+    changes. Each appears as **Found “Problem Set 4”.** with its date and time filled in when one was said (blank
+    if not). Pick **Task** (today's list, due on that date) or **Event** (the calendar), fix anything, and press
+    **Add**, or **Dismiss** it. Nothing is added until you do. If something similar is already on your tasks,
+    calendar or Canvas (even worded differently, like “Finish PS four”, within a week of that date), it asks:
+    **It's already there** or **Add anyway**. The prompts stay after you insert the notes;
+    click a prompt's timestamp to hear where it was said.
+  - **adds the new material to the note's study guide** (`study/<note> - study guide.md`), quoting the
+    speaker's definitions as close to word for word as it can, with timestamps. The previous version of the
+    guide goes to the Trash. **↻ Try again** rewrites only the notes.
+- Speech-to-text runs **on your computer** (Whisper): free and private. It uses an NVIDIA GPU if you
+  have one. The first recording downloads the model (about 1.6 GB). Needs `pip install -e ".[desktop,transcribe]"`.
+  If Windows blocks the microphone: Settings → Privacy & security → Microphone → *Let desktop apps access your microphone*.
 
 ### Study
 
-Claude turns your notes into three kinds of study material. Select a **note** (or a whole
-**folder**, which uses every note inside it) in the Notes tab and click **Guide**,
-**Cards** or **Sheet**. You can also use **+ New** on the Study tab, which lets you
-pick the source there.
+Claude turns a note, or a whole folder, into study material: select it in Notes and press **Guide** /
+**Cards** / **Sheet** (`g` / `c` / `s`), or use **+ New** on the Study tab. A form lets you add
+**Notes for Claude** (e.g. *"focus on chapter 3 formulas"*, *"max 20 cards"*). They're remembered for
+**Regenerate**. Generating takes 30–90 seconds in the background. Results go in a `study/` folder next
+to the notes.
 
-**Notes for Claude.** The form that opens before generating has a **Notes for Claude** box.
-Tell Claude anything specific, e.g. *"focus on chapter 3 formulas"*, *"skip the history part"*,
-*"max 20 cards"*, or *"only what's on the midterm review sheet"*. The notes are saved with the
-deck, cheat sheet or guide, so **Regenerate** reopens the form with them filled in, ready to
-tweak. Leave the box empty for the normal result.
-
-Generating runs in the background (usually 30–90 seconds), so you can keep working. The
-Study tab shows "⏳ Making …" while it runs, and you'll get a notification when it's done.
-Everything is saved in a **`study/` folder next to the notes**, e.g.:
-
-```
-Classes/CS201/lec4.md
-Classes/CS201/study/lec4 - study guide.md
-Classes/CS201/study/lec4 - flashcards.json    (the deck + your review progress)
-Classes/CS201/study/lec4 - flashcards.html    (open in a browser to flip through)
-Classes/CS201/study/lec4 - cheat sheet.md     (the sheet's text: edit it like a note)
-Classes/CS201/study/lec4 - cheat sheet.html   (open and print)
-```
-
-| | What you get |
+| | |
 |---|---|
-| **Study guide** | A Markdown note with an overview, key terms in the notes' wording, processes, tables, formulas, likely exam questions with answers, and "gaps to check". It opens in the Notes tab. |
-| **Flashcards** | One idea per card, specific questions, short answers, optional hints. Review them in the app with spaced repetition, or open the HTML deck in a browser. |
-| **Cheat sheet** | A dense, printable sheet in the format you choose. It keeps your notes' **exact vocabulary and wording**, paraphrasing only to save space. |
+| **Study guide** | overview, key terms in your notes' wording, processes, formulas, likely exam questions |
+| **Flashcards** | one idea per card, reviewed with **spaced repetition** |
+| **Cheat sheet** | a dense printable page or index card (letter, legal, A4, half-letter, 3×5, 4×6; one or two sides) that keeps your exact vocabulary |
 
-**The Study tab** lists everything you've made:
+The selected item is previewed on the right. Keys: `n` new, `Enter` review (decks) or open, `p` print,
+`s` save as PDF, `e` edit the text, `b` rebuild after editing, `g` regenerate (review progress is kept),
+`d` delete.
 
-| Button | Key | Action |
-|---|---|---|
-| + New | `n` | Make something new: pick the type and source |
-| Review | `Enter` | Review the selected flashcard deck (see below) |
-| Open | `o` | Decks and cheat sheets open in your browser; guides open in Notes |
-| Edit | `e` | Edit a cheat sheet's or guide's text in the Notes tab |
-| Rebuild | `b` | Rebuild the HTML after you edit a cheat sheet's text (the font re-fits) |
-| Regenerate | `g` | Make it again from the same notes, e.g. after you add notes. The form reopens with the same settings and **Notes for Claude**, so you can change them first. **Review progress is kept** for cards that didn't change. |
-| Delete | `d` | Move it to the vault's `.trash` |
+**Reviewing:** press `Space` to show the answer (`h` for a hint), then rate it **1 Again · 2 Hard ·
+3 Good · 4 Easy**. Each button shows when you'll see the card next. Progress saves to the deck after
+every card, so it syncs.
 
-Decks show **"3 due · 5 new / 24"**, or "all caught up".
+**Printing a cheat sheet:** set Margins: None, Scale: 100%, and Two-sided (flip on long edge). A red
+"Doesn't fit" bar means: trim the text (`e`, then `b`), add a side, or pick a bigger format.
 
-**Reviewing flashcards (spaced repetition).** Select a deck and press Review:
-1. Read the question, try to answer in your head, then press **Space** (or click
-   **Show answer**). `h` shows a hint if the card has one.
-2. Rate how well you knew it: **1 Again · 2 Hard · 3 Good · 4 Easy**. Each button shows
-   when you'll see the card next, e.g. "Good · 3 days".
-3. Cards you get right come back after longer and longer gaps. "Again" brings the card
-   back later in the same session.
-
-Only cards that are due (plus new ones) are shown, so a few minutes a day is enough.
-Progress is saved after every card, in the deck's `.json`, so it syncs between computers.
-
-**Printing a cheat sheet.** Select it and click **Open**. The page lays itself out and
-shrinks the font to the largest size that fits your format. Then click **Print**, and set
-**Margins: None**, **Scale: 100%**, and **Two-sided (flip on long edge)**. Index cards print
-on letter paper inside a **dashed cut line**, front on page 1 and back on page 2. If the
-page shows a red **"Doesn't fit"** bar, edit the sheet's text (Edit → trim → Rebuild),
-choose more sides, or choose a bigger format.
-
-| Format | Size | Columns |
-|---|---|---|
-| `letter` / `legal` / `a4` | Full page | 3 |
-| `half-letter` | 5.5 × 8.5 in | 2 |
-| `index-3x5` / `index-4x6` | Index card (on letter paper with a cut line) | 4 |
-
-In the cheat sheet's text you can also set `columns: 4`, `font: sans` / `serif` /
-`condensed`, `max_font: 8`, or `print_on: card` (to print directly on card stock).
-
-**Requirements:** Claude Code must be installed and logged in (run `claude` once in a
-terminal). It uses your Claude subscription, with no separate API charges. The model
-comes from `claude_model` in the [settings file](#settings-file).
-
-#### Using the same skills in Claude Code
-
-Flashcards and cheat sheets are also **Claude Code skills**, so you can make them from
-any Claude Code chat, outside the app. Install or update them with:
-
-```powershell
-selforg --install-skills
-```
-
-Then just ask Claude Code, e.g. *"make a 3x5 index card cheat sheet from my MKT notes"* or
-*"make flashcards from lecture 4"*. The skills use the **same rules and the same HTML
-templates** as the app, and save into the same `study/` folders, so the Study tab picks
-up whatever Claude Code makes.
+The flashcards and cheat sheet makers are also **Claude Code skills** (Settings → Study & Learn →
+**Install / update skills**), so you can ask Claude Code directly, e.g. *"make a 3x5 cheat sheet from
+my MKT notes"*. They use the same rules and templates and save to the same `study/` folders.
 
 ### Learn
 
-Pick up a new skill quickly with a learning path and a tutor that knows it.
+Learn a new skill with a learning path and a tutor.
+1. **+ New skill** (`n`): what you want to learn, your level, and optionally your goal and time.
+   Add your own **slides, PDFs or docs** (.pptx, .pdf, .docx, .txt, .md) to build the path around them.
+2. Claude writes `Learn/<skill>/path.md`: 4–8 modules of **Learn / Do / Check** steps (pointing at
+   exact slides or pages of your files), then a project. Tick steps right in the path.
+3. Chat with the **tutor**: `start`, ask questions, or *"quiz me"*. It knows your path, your progress
+   and your files.
 
-1. Click **+ New skill** (`n`). Enter what you want to learn, your level, and optionally
-   your goal and how much time you have (e.g. "30 min a day for 2 weeks").
-2. Claude writes a path to **`Learn/<skill>/path.md`** in about a minute. It has 4–8
-   modules, each with a **Learn** step (with a specific free resource), a hands-on **Do**
-   step, and a **Check** step, then a final project. Every step is a checkbox.
-3. Chat with the **tutor** on the right: type `start`, ask questions, or say `quiz me`.
-   It knows your whole path and which steps you've ticked. It teaches in small steps
-   and asks you to try things.
-4. Tick steps off as you go: **Open path** (`o`) opens it in Notes, where you change
-   `- [ ]` to `- [x]`. The list on the left shows "3/12 steps done".
+Keys: `n` new, `o` open the path in Notes, `e` export the tutor as a Claude Code skill, `d` delete.
+Drop files on **Your files** to add more, then **Rebuild path** (your ticks are kept).
 
-| Button | Key | Action |
-|---|---|---|
-| + New skill | `n` | Build a new learning path |
-| Open path | `o` | Open the path in Notes (read it, tick steps) |
-| Export skill | `e` | Turn this tutor into a **Claude Code skill** (`learn-<skill>`) |
-| Delete | `d` | Move the skill's folder (path + chat) to `.trash` |
+### Map
 
-#### Using your own slides, PDFs and notes
+A web of your vault: notes, folders, study material, Learn skills and `#tags`, connected by links,
+"made from", folders, tags and topics. Click a node to see its connections; double-click (or `Enter`) opens it.
 
-If you already have material (lecture slides, a textbook chapter, a handout), add it and
-the skill is built around it instead of starting from scratch.
-
-- **When creating a skill:** in the **+ New skill** form, put your files in **Your files**.
-  Drag them in from File Explorer (Windows Terminal pastes the path), paste paths separated
-  by `;`, or click **Browse…** to pick them.
-- **Later:** select the skill and click **+ Add files** under **Your files**.
-
-Supported: **PowerPoint (.pptx)**, **PDF**, **Word (.docx)**, **.txt** and **.md**. Speaker
-notes on slides are included. Scanned slides and images have no readable text, so they
-can't be used yet. Old `.ppt` / `.doc` files need saving as `.pptx` / `.docx` first.
-
-What happens with them:
-- Copies are stored in `Learn/<skill>/materials/` (your originals are untouched), so they
-  sync to your other computers.
-- **The path** follows your files' order and terms, and points steps at exact slides or pages,
-  e.g. "Learn: *Lecture 3.pptx*, slides 4–9". It adds outside resources only where your
-  files leave gaps.
-- **The tutor** teaches from and quizzes you on your files, and says where things are
-  ("slide 7").
-- **Rebuild path** updates an existing path after you add files. Steps you've finished stay
-  checked, and the previous version is saved as `path (before rebuild).md`.
-- **Remove** moves a file to the Trash. Double-click a file (or press Enter) to open it in
-  its usual app.
-
-Very long files are trimmed to fit (about 80,000 characters in total per request), so for a
-whole textbook, add just the chapters you need.
-
-**Export skill** writes `~/.claude/skills/learn-<skill>/SKILL.md`. In any Claude Code chat,
-say e.g. *"let's continue learning Excel pivot tables"*. Claude Code reads the **same
-`path.md`** in your vault and can tick steps for you, so your progress stays shared
-with the app.
-
-The chat history is saved in `Learn/<skill>/chat.md`. To change how paths are written or
-how the tutor behaves, edit `selforg/prompts/learning_path.md` and `selforg/prompts/tutor.md`.
-
-### Map (knowledge web)
-
-A web of everything in your vault and how it connects:
-
-| Symbol | Item | Opens in |
-|---|---|---|
-| `●` blue | Note | Notes |
-| `■` gray | Folder (a hub linking the notes inside it) | Notes |
-| `◆` green | Study guide | Notes |
-| `▲` yellow | Flashcard deck | Study (selected, so press Enter to review) |
-| `▣` purple | Cheat sheet | Study (press `o` to open or print) |
-| `★` red | Learn skill | Learn (with its tutor open) |
-| `#` teal | Tag | Notes → Tags window, showing that tag's notes |
-
-The connections come from:
-- `[[wikilinks]]` between notes
-- **made from**: a deck, sheet or guide → the note or folder it was generated from
-- **in folder**: a note → its folder
-- **tagged**: a note → each `#tag` it uses (hide tag hubs with **Tags** / `t`)
-- **topic**: a Learn skill ↔ notes that mention it (its name, or its first word if that's
-  distinctive, e.g. any note mentioning "Python" connects to "Python Basics")
-
-**In the terminal (2D):**
-
-| Mouse | Key | Action |
-|---|---|---|
-| Click a node | Arrow keys | Select it. The side panel lists its connections; arrows jump to the nearest node in that direction, preferring connected ones. |
-| Double-click a node | `Enter` | **Open it** in its tab |
-| Click a connection in the side panel | | Jump to that node |
-| Scroll | `+` / `-` | Zoom |
-| Drag | `Shift`+arrows | Pan |
-| | `0` | Reset the view |
-| | `/` | Find a node by name |
-| | `f` | Show / hide folder hubs |
-| | `r` | Refresh (the map also refreshes each time you open the tab) |
-
-**In your browser (3D):** click **3D view** (or press `g`). An interactive 3D web opens:
-drag to rotate, scroll to zoom, right-drag to pan. **Click a node**: the camera flies to it,
-its connections light up, a panel lists its neighbors (click one to keep traveling), and
-**SelfOrg jumps to that item** in the terminal. Switch back to your terminal to see it.
-Use the **Find** box to search, **Folders** to hide the folder hubs, and **Reload** after
-adding notes. The 3D page is served from your own computer only (`127.0.0.1`, with a
-private link), and it needs internet the first time to load the 3D library.
-
-**Sample data.** To see a busy web before you have many notes, run `selforg --sample-data`.
-It adds three sample classes (CS201, MKT 301, BIO 110) with linked notes, flashcard decks
-(some already due), cheat sheets, study guides, two Learn skills and a "Sample Personal"
-folder linking across classes. It never overwrites your files, and
-`selforg --remove-sample-data` deletes exactly what it added (tracked in
-`_sample_data.json`).
-
-### Ask (ask your notes)
-
-Ask questions in plain English, e.g. *"what did lecture 4 say about load factor?"* or
-*"compare skimming and penetration pricing"*. Claude answers **only from your own vault**
-and cites where each fact came from, like **[1]** or **[2]**.
-
-- **Sources** (right panel): every excerpt Claude was given. The ones it cited are listed
-  first and in yellow. **Double-click** a source (or press Enter) to open it: notes open in
-  Notes at that spot, slides and PDFs open in their usual app, Learn paths open in Learn.
-- **Scope** (top right): search **Everything**, or just one folder such as
-  "Only Sample Classes/CS201 Data Structures", so other classes don't get mixed in.
-- **Follow-ups** work: ask "why?" or "give me an example" and it remembers the conversation.
-  **New chat** (`Ctrl+N`) starts over.
-- **Save answer** (`Ctrl+S`) saves the last answer as a note in `Ask/`, with links to its sources.
-- If your notes don't cover something, it says *"I couldn't find that in your notes"*
-  instead of making things up.
-
-**What it searches:** notes, study guides, cheat sheets, Learn paths, and the slides, PDFs
-and docs you've added to Learn skills (by slide or page). It doesn't search tutor chats or
-saved answers. The search runs on your computer first and sends Claude only the ~12 most
-relevant excerpts, so answers are quick (about 10–30 seconds) and light on your usage
-limits. If an answer misses something, try the exact term from your notes or narrow the
-scope. The instructions Claude follows are in `selforg/prompts/ask_notes.md`.
+| Key | Action | Key | Action |
+|---|---|---|---|
+| arrows | jump to the nearest node | `/` | find by name |
+| `+` / `-`, scroll | zoom | `f` / `t` | show / hide folders / tags |
+| `Shift`+arrows, drag | pan | `r` | refresh |
+| `0` | reset the view | `g` | **3D view** in your browser (clicking a node there jumps to it here) |
 
 ### Grades
 
-Track every class's grade the way the syllabus calculates it. Press `7` or click **Grades**.
+Track each class the way its syllabus grades it.
+- **+ Class** (`n`), then **+ Category** (`c`) for weighted parts, e.g. *Exams 50%*, with optional
+  **drop lowest N**. On a category: `a` adds a score, `Enter` edits, `d` deletes.
+- The class shows your **current grade** and, for the **Target** you pick, *"you need 96.2% on the
+  remaining 35% (Final)"*.
+- **Terms:** classes are grouped by semester. When one ends, **Archive** it (`a`): it folds away at the
+  bottom, keeps its grades and stops syncing. **+ Term** (`t`) starts the next one with its first class.
+- **From Canvas:** **Canvas** on the toolbar imports your classes with their weights and graded scores,
+  and keeps them in sync. What came from Canvas is read-only here (🔒); your own categories stay editable.
+- **From a syllabus:** **Syllabus** (here or in Notes) → pick the PDF / Word file → Claude finds exams
+  and meetings (calendar events), assignments (tasks, added 3 days before they're due), the grade
+  breakdown (this class) and a summary note. You tick what to import, and importing twice won't duplicate.
 
-1. **+ Class** adds a class, or use **From syllabus** to set everything up automatically
-   (see below).
-2. **+ Category** adds a weighted part of the grade, e.g. *Homework 30%*, *Midterm 25%*,
-   *Final 35%*, with an optional **drop lowest N** (e.g. "drop lowest 1 quiz").
-3. Select a category and click **+ Score** to add a grade such as *18 out of 20*. Double-click
-   a row (or press `e`) to edit, and `d` to delete.
+Letters use the US scale (A 93, A− 90, B+ 87…); change `SCALE` in `selforg/core/grades.py` for another.
 
-The summary shows:
-- **Current grade:** your weighted average over what's been graded so far, with the letter.
-- **What you need:** pick a **Target grade**, and it says e.g. *"For an A (93%) you need
-  96.2% on the remaining 35% (Final)"*. If the target is already secured or out of reach,
-  it says that instead.
-- A warning if the category weights don't add up to 100%.
+### Feed
 
-Letters use the usual US scale (A 93, A- 90, B+ 87, B 83 …). Change `SCALE` in
-`selforg/core/grades.py` if your school's is different. Grades are saved in the vault
-(`_grades.json`), so they sync to your other computers.
+Research papers and news about your keywords. The article is on the left; the list is on the right.
+- **+ Keyword** (`a`) adds a topic; it's searched right away, then once a day (↻ or `r` searches now).
+  Click a tag to see just that topic; ✕ removes it.
+- **Every article is real.** They come from search services, never from Claude: **arXiv** and
+  **Semantic Scholar** (free, no setup), **OpenAlex** (add a free key in Settings → Feed for many more
+  papers), and **Google News** headlines from a list of reputable sites you can edit. Claude only decides
+  which keyword each one fits and drops off-topic results.
+- **Overview / Full text** (`f`): the details and abstract, or the article or PDF itself, inside the app.
+- **Summarize** (`s`): Claude reads the whole thing (an open-access paper's PDF, or the page as the
+  viewer shows it) and writes a short summary: key points, method, limits. The summary comes only from
+  that text, so a misleading page makes a misleading summary: check what matters in the article itself.
+  (Claude can't act on anything a page says: it runs with no tools.)
+- **Explore related** (`x`): Claude reads the article and plans searches for related work (plus Semantic
+  Scholar's own "papers like this"); the results get their own dashed tag. This is the
+  `research-explorer` skill, which Claude Code can use too.
+- **Save** (`b`) keeps an article under **Saved**, in your vault, so it syncs to your other computers.
+- **· N source problems** means some searches in the last check didn't go through (usually Semantic
+  Scholar being busy; it's retried once). Hover it to see which. The other sources' results still show.
 
-#### Import a syllabus
+---
 
-Click **From syllabus** (Grades tab) or **Syllabus** (Notes tab) and pick the syllabus
-(PDF, Word or text). Claude reads it in about 30–60 seconds and shows a **checklist** of what
-it found. Untick anything you don't want, check the class name, then click **Import**:
+## Settings
 
-| Found in the syllabus | Becomes |
+**⚙ Settings** (or `Ctrl+,`) has everything, grouped by tab, and saves as you go:
+
+| Section | What's there |
 |---|---|
-| Exams, quizzes, labs, presentations | **Calendar events** on their dates (with times), color-coded |
-| Class meetings (e.g. Tue/Thu 9:30–10:45) | A **weekly repeating event** for the term |
-| Assignments, projects, readings | **Tasks** with due dates. Each goes on your list 3 days before it's due (or today, if sooner), and the due date shows on the calendar. |
-| The grade breakdown | A **class in Grades** with those weighted categories (including "drop lowest") |
-| Instructor, office hours, textbook, policies | A **summary note** in `Classes/<class>/`, next to a copy of the syllabus |
+| General | **tabs and features** (turn off tabs you don't use, or Canvas, on this computer; nothing is deleted); theme, accent color, text size, corner roundness, fonts; Claude model (Sonnet / Opus / Haiku); notifications; where your vault and settings file are |
+| Today | your name, weather location / units / refresh, Fidelity import, stock refresh, calendars, Canvas |
+| Notes | live preview, Ask's default search, the speech-to-text model |
+| Study & Learn | Claude model; install the skills into Claude Code |
+| Grades | Canvas |
+| Feed | daily search on/off, OpenAlex key (kept on this computer), news on/off and the reputable news sites |
 
-If the syllabus leaves out the year, Claude works out the right one. Anything without an
-exact date (e.g. "TBA") is listed as skipped, not guessed. Importing the same syllabus again
-won't create duplicates.
+Per-computer settings are saved in `~/.selforg/config.toml`, a text file you can also edit by hand.
+Settings only rewrites the lines you change, so your comments stay. The one thing Settings doesn't
+change is the vault folder: edit `vault = "…"` there and restart. `SELFORG_VAULT` or `--vault` overrides it
+for one run.
 
-## Your vault (where data lives)
+**Notifications** (while SelfOrg is running): each timed event (10 minutes before, by default),
+the tasks due today (8:00), and the weekly review (Sunday evening). On Windows they appear as
+"Windows PowerShell" notifications.
+
+---
+
+## Your vault
 
 ```
 SelfOrg Vault/
-  _tasks/
-    2026-11-10.md      # one file per day, Markdown checkboxes
-  _calendar/
-    2026-11.md         # one file per month of one-off events
-    recurring.md       # repeating events (one line per series)
-  _canvas/items.json   # the last Canvas download (no token in here)
-  _watchlist.md        # your stock tickers, one per line
-  .trash/              # deleted notes and folders (safe to empty by hand)
-  Classes/
-    CS201/
-      lecture-4.md     # your notes: any folders you like
+  _tasks/2026-11-10.md      one file per day (indented checkboxes = a task's checklist)
+  _calendar/2026-11.md      one-off events, one file per month; recurring.md for repeats
+  _calendar/feeds.json      your calendar subscriptions, without their secret links (+ _imported/, files/)
+  _canvas/                  the last Canvas download and linked grades (never the token)
+  _grades.json              classes, categories, scores and terms
+  _feed/                    Feed keywords and news sites (feed.json) and saved articles (saved.json)
+  _watchlist.md             stock tickers
+  _animations/              your own weather animations
+  .trash/                   deleted items (restore them from Notes → Trash)
+  Classes/CS201/lec4.md     your notes, in any folders you like
+  Classes/CS201/study/      study guides, decks and cheat sheets made from them
+  Learn/<skill>/            path.md, chat.md and materials/
 ```
 
-A day file looks like this, so you can edit it by hand or in Obsidian:
+Everything is plain text, so you can read and edit it in any editor or in Obsidian. A day file:
 
 ```markdown
 # 2026-11-10
 
 - [x] Read chapter 4
-- [ ] Finish lab report !high due:2026-11-12
+- [ ] Pack for the trip !high due:2026-11-12
+  - [x] Toothbrush
+  - [ ] Charger
 ```
 
-And a calendar month file (date | time | title | location):
+Calendar lines are `- date | time | title | location | options`, e.g.
+`- 2026-11-03 | 14:00-15:30 | CS201 lecture | Room 204 | repeat:weekly until:2026-12-15 color:blue`.
 
-```markdown
-# 2026-11
+**On several computers:** point each at the same synced folder. Any service that syncs a folder works:
+- **OneDrive, Dropbox, Google Drive (for desktop), iCloud Drive:** put the vault inside their folder.
+- **No cloud account? [Syncthing](https://syncthing.net)** (free, open source) syncs a folder directly
+  between your own computers, with nothing stored on anyone's server. Install it on each computer, share
+  the vault folder between them (Syncthing's default folder is `Sync` in your user folder, which SelfOrg
+  lists), and keep both computers on now and then so they catch up.
+- **One computer only:** any folder, e.g. Documents. Back it up like any other folder.
 
-- 2026-11-10 | 14:00-15:30 | CS201 lecture | Room 204
-- 2026-11-12 | 09:00 | Exam |  | color:red
-```
-
-Repeating events (`recurring.md`) add a rule. `skip:` lists single days you deleted:
-
-```markdown
-- 2026-11-03 | 14:00-15:30 | CS201 lecture | Room 204 | repeat:weekly until:2026-12-15
-- 2000-03-14 | all-day | Mom's birthday |  | repeat:yearly skip:2027-03-14 color:green
-```
-
-### Using it on multiple computers
-
-1. Install SelfOrg on each computer (see [Installation](#installation)).
-2. Point each one at the same synced folder. The default is `OneDrive\SelfOrg Vault`,
-   so if both computers use the same OneDrive account, this already works.
-3. Avoid editing the **same day's tasks or the same note** on two computers at once.
-   OneDrive would make a "conflict copy" rather than merge them.
-
-Data is stored as small separate files rather than one database file on purpose.
-Sync services handle many small files well, but a database file being synced can
-get corrupted.
-
-**Using git to sync instead of OneDrive:** make the vault folder its own git repo and
-push/pull it to a private GitHub repo. This gives you full history of every note.
+Avoid editing the same note or the same day's tasks on two computers at the same moment: the sync service
+would keep both as a conflict copy (`… -DESKTOP-XXXX.md` or `.sync-conflict-…`). The vault is many small
+files, never a shared database, because every sync service handles that safely.
 
 ---
 
-## Customization
-
-### Settings file
-
-Each computer has its own settings in `~/.selforg/config.toml`
-(`C:\Users\<you>\.selforg\config.toml` on Windows). It's in your user folder, **not**
-the project or vault folder, because each computer can have different settings. It's
-created on first run. The easiest way to open it:
-
-```powershell
-selforg --config       # prints where it is and opens it in your editor
-```
-
-```toml
-# SelfOrg settings for this computer
-vault = "C:/Users/you/OneDrive/SelfOrg Vault"
-name = "Daniel"  # shown in the greeting
-claude_model = "sonnet"
-stock_refresh_seconds = 60  # 0 = only refresh on demand
-weather_location = ""  # e.g. "Raleigh, NC" or "35.78,-78.64"; empty = detect from your internet connection
-temperature_unit = "fahrenheit"  # "fahrenheit" or "celsius"
-weather_refresh_minutes = 30
-notifications = true  # true / false: Windows notifications for events, due tasks, weekly review
-remind_minutes_before = 10  # notify this many minutes before timed events
-task_reminder_time = "08:00"  # 24-hour time for the daily tasks-due summary
-```
-
-| Setting | What it does |
-|---|---|
-| `vault` | Folder where tasks and notes are stored. Use forward slashes on Windows. |
-| `name` | Your name in the greeting. Leave it empty for just "Good morning". |
-| `claude_model` | Model Claude Code uses for AI features: `sonnet`, `opus`, or `haiku`. |
-| `stock_refresh_seconds` | How often stock prices update. `0` means only when you press Refresh. |
-| `weather_location` | City (`"Raleigh, NC"`, `"Paris, France"`) or `"lat,lon"`. Empty = guess from your internet connection. |
-| `temperature_unit` | `"fahrenheit"` or `"celsius"` |
-| `weather_refresh_minutes` | How often the weather updates. `0` means only when you click it. |
-| `notifications` | `true` / `false`: desktop notifications for events, due tasks and the weekly review |
-| `remind_minutes_before` | How many minutes before a timed event to notify |
-| `task_reminder_time` | When to send the daily "tasks due today" notification (24-hour, e.g. `"08:00"`) |
-
-Whether the radar is shown is saved separately, in `~/.selforg/state.json`, so the app
-never rewrites the settings file you edit.
-
-If your settings file was created before a setting existed, add the line yourself.
-Missing settings use their defaults.
-
-You can also override the vault without editing the file:
-- For one run: `selforg --vault <path>`
-- For a terminal session: set the `SELFORG_VAULT` environment variable
-
-### Keybindings
-
-Shortcuts are defined in `BINDINGS` lists in the code:
-- Tab keys: `selforg/app.py`
-- Today keys that work everywhere on the tab (day/month navigation): `selforg/screens/today.py`
-- Task, calendar and stock panel keys: `selforg/screens/task_panel.py`, `calendar_panel.py`, `stocks_panel.py`
-- Notes keys: `selforg/screens/notes.py`
-
-Change the key string, for example `Binding("x", "toggle", "Done")`, and restart.
-Avoid `ctrl+a/e/k/u/w/d`, which the note editor already uses.
-
-### Toolbar buttons
-
-Each panel's buttons are listed in its `compose()` method as
-`("Label", "action", "tooltip", "short label")`. The short label is optional and is
-used when the window is too narrow for the full labels. Reorder, rename or remove
-entries there.
-
-### Today layout
-
-In `selforg/screens/today.py` (`DEFAULT_CSS`):
-- The task panel's width is `width: 40%`.
-- The calendar/stocks split is `height: 2fr` vs `height: 1fr`, so the calendar gets about two-thirds of the height.
-
-### Autosave delay
-
-`AUTOSAVE_SECONDS` at the top of `selforg/screens/notes.py` (default 1 second).
+## Customizing
 
 ### Weather animations
 
-The scene under the weather report is picked from the current conditions. Each
-condition has a built-in scene, and you can replace any of them with **your own file**.
-No code changes or restart are needed.
+Put your own file in the vault's `_animations` folder, named after the condition, and it replaces the
+built-in scene (it syncs to your other computers too):
 
-**1. Where your files go:** the `_animations` folder in your vault, e.g.
-`OneDrive\SelfOrg Vault\_animations\`. The app creates it, with a short `README.md`
-inside, the first time it runs. It syncs like the rest of your vault, so your
-animations follow you to every computer.
+`clear-day`, `clear-night`, `partly-cloudy-day`, `partly-cloudy-night`, `cloudy`, `fog`, `drizzle`,
+`rain`, `heavy-rain`, `snow`, `thunderstorm`, each as `.gif`, `.webp`, `.png` or `.txt`.
 
-**2. File names: one per condition.**
+- Fallbacks: `rain.*` also covers heavy rain, drizzle and thunderstorms; `clear-day.*` covers partly
+  cloudy days; `clear-night.*` (or else `clear-day.*`) covers nights.
+- **Images** (GIF / WebP / PNG) play as they are, fitted into the card.
+- **Text animations** (`.txt`): frames separated by a line with only `---`, colors in
+  [Rich markup](https://rich.readthedocs.io/en/stable/markup.html) (`[bold #ffd75f]…[/]`), and an
+  optional `# fps: 4` and `# background: #060a14` at the top. To start from a built-in scene:
+  `python -m selforg.core.builtin_animations export <folder> --width 40 --height 6`.
+- To preview every condition, run `npm run dev` and click the animation to step through them.
 
-| Condition | When it plays |
-|---|---|
-| `clear-day` / `clear-night` | Clear or mostly clear |
-| `partly-cloudy-day` / `partly-cloudy-night` | Partly cloudy |
-| `cloudy` | Overcast (also used for anything unrecognized) |
-| `fog` | Fog |
-| `drizzle` | Drizzle |
-| `rain` | Rain and rain showers |
-| `heavy-rain` | Heavy rain or showers |
-| `snow` | Any snow |
-| `thunderstorm` | Thunderstorms |
+### Claude's instructions
 
-Name your file after the condition with one of these extensions: `rain.gif`,
-`rain.webp`, `rain.png` or `rain.txt`. If several exist, they're used in that order.
-
-Your file also covers related conditions you haven't made a file for:
-- `rain.*` is used for `heavy-rain`, `drizzle` and `thunderstorm` too.
-- `clear-day.*` is used for `partly-cloudy-day`.
-- `clear-night.*` is used for `partly-cloudy-night`. If you have no `clear-night.*`, `clear-day.*` is used at night as well.
-
-Add a more specific file, e.g. `thunderstorm.gif`, to override that.
-
-**3a. Image animations (easiest).** Drop in an animated GIF, WebP or PNG.
-- It's scaled and cropped to fill the box and drawn with colored block characters.
-- The box is small (about 26–55 columns × 5 rows, i.e. 26–55 × 10 pixels), so bold,
-  simple pictures with big shapes work best.
-- Each frame keeps the timing saved in the file.
-
-**3b. Text animations.** A `.txt` file of frames drawn with characters:
-
-```
-# fps: 4
-# background: #060a14
-[bold #ffd75f]  \ | /  [/]
-[bold #ffd75f] -- ● -- [/]      [#e0e0e0]v[/]
-[bold #ffd75f]  / | \  [/]
----
-[bold #ffd75f]  ·   ·  [/]
-[bold #ffd75f] -  ●  - [/]       [#e0e0e0]^[/]
-[bold #ffd75f]  ·   ·  [/]
-```
-
-- Frames are separated by a line containing only `---`.
-- Colors use [Rich markup](https://rich.readthedocs.io/en/stable/markup.html):
-  `[cyan]...[/]`, `[bold #ff8800]...[/]`, `[dim]...[/]`. To show a literal `[`, write `\[`.
-- `# fps:` sets the speed in frames per second (default 4).
-- `# background:` (optional) fills the box with a color. Leave it out to keep the
-  panel's own gray, like the built-ins do.
-- Text animations are centered in the box. Make them about 26 characters wide, or up to
-  about 55 if you usually hide the radar, and 5 lines tall.
-
-**Starting from a built-in.** Export all the built-in scenes as text files, then copy
-the one you want into `_animations` and edit it:
-
-```powershell
-python -m selforg.core.builtin_animations export "$env:OneDrive\SelfOrg Vault\_animations\examples" --width 40 --height 5
-```
-
-Files inside `examples\` aren't used until you copy them up into `_animations\`.
-
-**4. See your changes.** Click the animation in the app to reload it from disk.
-Hovering over it shows which file is playing, or "built-in". To go back to the
-built-in scene, delete or rename your file and click the animation again.
-
-**5. Test every animation with dev mode.** You don't have to wait for snow to see your
-`snow.gif`. Start the app with:
-
-```powershell
-selforg --dev
-```
-
-The title bar shows **[dev mode]**, and a bar appears under the weather:
-
-```
-◀  ▶  Live   DEV · previewing snow (10/11, your file)
-```
-
-| Button | Key | Action |
-|---|---|---|
-| ◀ / ▶ | `F7` / `F8` | Step through all 11 conditions in the table above |
-| Live | `F9` | Go back to the animation for the real weather |
-
-The label shows which condition is playing and whether it's **your file** or
-**built-in**, so you can check that your file names are picked up. While you're
-previewing, weather refreshes won't switch the animation back. Combine this with
-clicking the animation to reload it, and you can edit a file and see the result immediately.
-
-**Changing the built-ins themselves:** they're drawn by code in
-`selforg/core/builtin_animations.py`. There is one function per scene, and `SCENES` maps
-condition names to them. Which weather codes map to which condition is set in
-`condition_for()` in `selforg/core/animations.py`.
-
-### Look and feel
-
-- **Theme:** press `Ctrl+P` in the app and choose **Change theme** (built into Textual).
-- **Layout and colors:** each screen has a `DEFAULT_CSS` block (Textual CSS) you can edit.
-
-### Claude prompts and templates
-
-All of Claude's instructions are plain text files you can edit. Changes apply the next
-time you generate:
+All of Claude's instructions are text files you can edit. Changes apply the next time you generate:
 
 | File | Controls |
 |---|---|
-| `selforg/prompts/study_guide.md` | Study guide structure and style |
-| `selforg/prompts/organize_note.md` | How **Organize** restructures a note |
-| `selforg/prompts/ask_notes.md` | How **Ask** answers and cites |
-| `selforg/prompts/learning_path.md` | How Learn paths are structured |
-| `selforg/prompts/tutor.md` | How the Learn tutor teaches |
-| `skills/flashcards/card-rules.md` | How cards are written (length, types, how many) |
-| `skills/flashcards/template.html` | The look of the HTML flashcard deck |
-| `skills/cheatsheet/writing-rules.md` | Cheat sheet wording rules and space-saving style |
-| `skills/cheatsheet/example.md` | The example of target density that Claude imitates |
-| `skills/cheatsheet/formats.md` | Formats and word targets |
-| `skills/cheatsheet/template.html` | Cheat sheet page layout, fonts and sizes |
+| `selforg/prompts/study_guide.md`, `organize_note.md`, `ask_notes.md`, `transcript_notes.md`, `transcript_guide.md`, `feed_label.md`, `feed_summary.md` | study guides, Organize, Ask, notes and study guides from recordings, Feed tags and summaries |
+| `selforg/prompts/learning_path.md`, `tutor.md`, `weekly_review.md` | Learn paths, the tutor, the weekly review |
+| `skills/flashcards/` | how cards are written (`card-rules.md`) and the deck page (`template.html`) |
+| `skills/cheatsheet/` | wording rules, formats, an example of the density to aim for, and the page template |
+| `skills/research-explorer/` | how Claude plans searches for related research (`rules.md`) |
+| `skills/schedule-finder/` | what counts as something to schedule (`rules.md`) and the shape of each item (`found.schema.json`) |
 
-After editing anything in `skills/`, run `selforg --install-skills` again so Claude Code
-uses the new version too.
+After editing `skills/`, reinstall the skills (Settings → Study & Learn) so Claude Code uses them too.
 
 ---
 
 ## Updating
 
-```powershell
-cd SelfOrg
-git pull
-.venv\Scripts\Activate.ps1
-pip install -e .        # only needed if dependencies changed; safe to always run
-```
+SelfOrg updates itself. It checks for a new version 10 seconds after it starts and every 4 hours, downloads
+it in the background, and shows **SelfOrg x.y.z is ready** with **Restart now**; otherwise the update installs
+when you quit. **⚙ Settings → General → About & updates** shows your version, has **Check now** and
+**What's new**, and a switch to turn automatic updates off. Updates come only from this project's GitHub
+releases, and each download is checked against the release's SHA-512 before it installs.
 
-If you installed with pipx, run `pipx install -e . --force` after pulling instead.
-
-Your vault is separate from the app, so updating never touches your notes or tasks.
+Your vault and settings are separate from the app, so updating never touches your notes.
 
 ---
 
 ## Development
 
+You need Python 3.12, Node.js 20+ and Git.
+
 ```powershell
-pip install -e ".[dev]"
-pytest
+git clone https://github.com/DanielSteveCheng/SelfOrg.git
+cd SelfOrg
+python -m venv .venv
+.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install --require-hashes -r requirements/dev.lock   # exact, checked versions (or: pip install -e ".[dev]")
+pip install --no-deps -e .          # add [transcribe] for lecture recording: pip install -e ".[transcribe]"
+cd desktop
+npm install
+npm run dev                         # the app with live reload and F12 dev tools (npm start: the built page)
 ```
+
+Add `-- --vault D:\TestVault` to `npm run dev` or `npm start` to try a different vault. Dev mode also has
+dev-only tools, such as previewing every weather animation. To update a source copy: `git pull`, then rerun
+the two `pip install` lines and `npm install`.
+
+**Checks:** `pytest` (engine and API tests, plus the lint rules); in `desktop/`: `npm run typecheck`,
+`npm test` (lint, then the UI tests: Playwright drives the real app on a fake network).
+
+**Building the installer** (in `desktop/`):
+- `npm run build:runtime`: the private Python in `desktop/build/` (`scripts/build-runtime.ps1`: pinned
+  embeddable Python, checksum-checked; the hash-pinned `requirements/app.lock`; the engine's source).
+- `npm run dist`: `release/SelfOrg Setup x.y.z.exe` (electron-builder; not published).
+- `npm run test:packaged`: starts the built app (`release/win-unpacked`) and checks it runs on its own Python.
+- **Publishing a version:** set `version` in `desktop/package.json`, commit and push, set `GH_TOKEN` (a
+  fine-grained GitHub token for this repository only, Contents: read and write), then `npm run release`
+  (`scripts/release.ps1`). It checks the dependencies (`pip-audit`, `npm audit`), runs every test, builds,
+  tests the built app, and uploads the installer to a GitHub release, where installed copies find it.
 
 | Path | Contents |
 |---|---|
-| `selforg/app.py` | App shell, tabs, global keys, command-line arguments |
-| `selforg/config.py` | Per-computer settings |
-| `selforg/core/` | Data logic with no UI: `tasks.py`, `vault.py`, `events.py` (calendar), `stocks.py` |
-| `selforg/screens/` | One file per tab or panel, plus `dialogs.py` (popups), `toolbar.py` (button rows) and `messages.py` |
-| `tests/` | Unit tests, plus `test_ui.py`, which clicks through the real app headlessly |
-
-Built with [Textual](https://textual.textualize.io/). To see live logs while
-developing, run `pip install textual-dev` and then `textual run --dev selforg.app:SelfOrgApp`.
-
----
-
-## Roadmap
-
-1. ✅ App skeleton and **Today** to-do list
-2. ✅ **Notes**: folder tree, Markdown editor with preview, search, `[[wikilinks]]`, full mouse support
-   - ✅ **Today** additions: calendar (month view, events) and stock watchlist
-3. ✅ **Study**: study guides, flashcards with spaced-repetition review, printable cheat
-   sheets; **flashcards** and **cheatsheet** Claude Code skills shared by the app and
-   Claude Code
-   - ✅ **Calendar** day / week / month views with Google Calendar-style event blocks
-4. ✅ **Learn**: learning-path generator and tutor chat; each tutor can be exported as a
-   Claude Code skill
-   - **Next up:** when making study material (+ New, or Guide / Cards / Sheet), add a
-   **"Notes for Claude"** box for extra instructions, e.g. "focus on chapter 3 formulas"
-   or "skip the history section".
-5. ✅ **Knowledge web** (Map tab): a 2D web in the terminal plus a 3D web in the browser,
-   connecting notes, study material and Learn skills. Click a node to jump to it.
-6. Extras: PDF import, Anki export, "plan my day"
-7. **Calendar sync with Google Calendar / Outlook**
-   - ✅ **Read-only subscriptions** (see [Google Calendar and Outlook](#google-calendar-and-outlook))
-   - **Two-way** *(planned)*: sign in with Google or Microsoft so events you create in
-     SelfOrg also appear on your phone. This needs a one-time app registration with
-     Google Cloud and Azure.
-8. ✅ **Notes for Claude** when making study material
-9. ✅ **Ask your notes** (Ask tab)
-10. ✅ Syllabus import · task due dates on the calendar · notifications · weekly review ·
-    tags · note export (Word / PDF / web) · grade tracker
-11. ✅ **Canvas**: assignments become tasks, auto-ticked when submitted, shown on the calendar
-12. **Phone access** *(planned)*: see the plan in CLAUDE.md
+| `selforg/core/` | all the logic, no UI: tasks, events, notes, study, grades, Canvas, weather… |
+| `selforg/api/` | the local FastAPI engine the desktop app talks to (`routes/` per area) |
+| `desktop/` | Electron (`electron/`) + React / Tailwind UI (`src/`, one folder per tab) + tests |
+| `selforg/cli.py` | `selforg --install-skills`, `--sample-data`, `--remove-sample-data`, `--config` |
+| `selforg_fakes/` | stand-ins for the network and Claude, for tests only (never in the installer) |
+| `requirements/` | hash-pinned lockfiles for release builds (see its README) |
+| `scripts/` | `build-runtime.ps1`, `release.ps1`, and project checks (no lint-silencing comments) |
+| `skills/`, `selforg/prompts/` | Claude's instructions |
+| `docs/` | plans (packaging, mobile) and audits |
+| `CLAUDE.md` | conventions for working on the code with Claude Code |
 
 ---
 
@@ -1154,28 +502,17 @@ developing, run `pip install textual-dev` and then `textual run --dev selforg.ap
 
 | Problem | Fix |
 |---|---|
-| `selforg` is not recognized | Activate the venv (`.venv\Scripts\Activate.ps1`) or install with pipx |
-| Shortcuts type letters instead | You're in an input box or the editor. Press `Esc` first, or click the toolbar button. |
-| `Ctrl+Shift+↑/↓` scrolls the terminal instead of selecting | Windows Terminal uses those keys for scrolling. In Windows Terminal Settings → Actions, remove "Scroll up/down" from `Ctrl+Shift+↑/↓`, or select with `Shift+↑/↓` instead. |
-| Clicks do nothing | Some terminals need mouse reporting turned on. Windows Terminal and the VS Code terminal work out of the box. |
-| Accidentally deleted a note | Notes → **Trash** → select it → **Restore**. If you already emptied the trash, check the Windows Recycle Bin, then the OneDrive recycle bin at onedrive.com. |
-| Study: "Claude Code wasn't found" | Install Claude Code, run `claude` once in a terminal to log in, then restart SelfOrg |
-| Study: generation failed | The notification says why: e.g. not logged in, or a usage limit reached. Try again later or with a smaller note. |
-| Cheat sheet shows "Doesn't fit" | Edit its text to trim (Study → Edit), raise `sides`, or choose a bigger format, then Rebuild |
-| 3D view is blank | It needs internet the first time to load its 3D library. Also try another browser (it needs WebGL). |
-| Clicking in the 3D view does nothing in SelfOrg | SelfOrg must still be running. Reopen the 3D view from the Map tab (the link changes each run). |
-| A Google / Outlook calendar shows ⚠ in the Calendars window | The message says why. "Refused (HTTP 404)" usually means the secret link was reset, so copy it again. "Didn't return a calendar" means you copied the web page link instead of the iCal / ICS address. |
-| No notifications appear | Check `notifications = true` in the settings, and that Windows notifications aren't turned off for "Windows PowerShell" (Settings → System → Notifications). SelfOrg must be running. |
-| Export to PDF isn't offered | It needs Microsoft Edge or Google Chrome. Export a web page and print it to PDF from the browser instead. |
-| A syllabus import put something on the wrong date | Edit or delete that event or task as usual. Next time, untick it in the checklist before importing. |
-| Canvas says the token was rejected | It expired or was deleted. Make a new one (Canvas → Account → Settings → **+ New Access Token**) and paste it into the Canvas window. |
-| Canvas says "refused access (403)" | Your school blocks personal access tokens. Use the Canvas **Calendar Feed** link instead: in Canvas, open Calendar and click **Calendar Feed**. Then add it under **Calendars → + Add calendar**. You get due dates on the calendar, but no auto-ticking. |
-| Stocks show `offline` | No internet, or Yahoo Finance is blocked on your network. Press Refresh once you're back online. |
-| Weather shows the wrong city | Set `weather_location` in the settings file (see [Greeting, weather and radar](#greeting-weather-and-radar-top-left)) |
-| Radar doesn't appear | Press `w`, since it may be hidden. In a small window it hides itself, so enlarge the window to about 125×34. If it says "Radar unavailable", you're offline; it retries every 10 minutes. |
-| My animation isn't used | The file name must match a condition exactly (e.g. `rain.gif`) and be in the vault's `_animations` folder. Click the animation to reload it, and hover over it to see which file it's using. |
-| Animation shows red text | Your animation file couldn't be read. The message says why. Fix or delete the file, then click the animation. |
-| `No module named 'PIL'` after updating | Run `pip install -e .` to install the new image library the radar uses |
-| A ticker shows `not found` | Check the symbol on finance.yahoo.com. Non-US stocks need a suffix, e.g. `SHOP.TO`. |
-| Tasks missing on another computer | Check that OneDrive has finished syncing, and that both computers' `config.toml` point to the same vault |
-| Files named `... -DESKTOP-XXXX.md` in the vault | OneDrive conflict copies. Merge them by hand and delete the extra file. |
+| "SelfOrg couldn't start" | The engine failed; the message says why. Installed: reinstall SelfOrg (your vault and settings are kept). From source: rerun the `pip install` lines; `npm run dev` shows the engine's output. |
+| SelfOrg is already open | Only one copy runs at a time: starting it again brings the open window to the front. |
+| An update fails or never arrives | Settings → General → About & updates shows the error. **Check now** retries; you can always download the latest installer from the releases page and run it over the old one. |
+| `npm run dev` opens no window | A terminal set `ELECTRON_RUN_AS_NODE=1` (VS Code does). Run `$env:ELECTRON_RUN_AS_NODE=$null` first. |
+| Claude features say Claude Code wasn't found | Install Claude Code, run `claude` once to log in, restart SelfOrg. |
+| A Claude job failed | The message says why (not logged in, usage limit). Try again later or with a smaller note. |
+| Deleted something by accident | Notes → **Trash** → **Restore**. If you emptied it: the Windows Recycle Bin, then your sync service's deleted files (OneDrive, Dropbox…). |
+| A calendar shows ⚠ | "HTTP 404": the secret link was reset, so copy it again. "Didn't return a calendar": you copied the web page link, not the iCal / ICS one. |
+| Canvas: token rejected / 403 | Make a new token. If your school blocks tokens, add Canvas's **Calendar Feed** link under Calendars instead (due dates only). |
+| No notifications | Settings → General → Notifications on, and Windows notifications allowed for "Windows PowerShell". SelfOrg must be running. |
+| Weather shows the wrong city | Settings → Today → Location. |
+| Recording: no microphone | Windows Settings → Privacy & security → Microphone → allow desktop apps. |
+| Tasks missing on another computer | Wait for your sync service to finish; check both computers use the same vault (Settings → General). |
+| My animation isn't used | The name must match a condition exactly (e.g. `rain.gif`) and be directly in `_animations`. |

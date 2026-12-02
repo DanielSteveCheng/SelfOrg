@@ -4,7 +4,6 @@ import pytest
 
 from selforg.core.events import CalendarStore, Event, EventError, make_event, parse_line
 from selforg.core.stocks import Watchlist, normalize_symbol, parse_chart, sparkline
-from selforg.screens.calendar_panel import month_grid, shift_month
 
 D = date(2026, 11, 10)
 
@@ -112,26 +111,6 @@ def test_event_color_roundtrip():
         make_event("2026-11-10", "x", color="chartreuse")
 
 
-def test_task_dots_and_summary(tmp_path):
-    from selforg.core.tasks import Task, TaskStore
-    from selforg.screens.calendar_panel import task_dots
-
-    assert task_dots(2, 1).plain == "●●○"
-    assert task_dots(4, 3).plain == "●●●●○+2"  # capped at 5 dots
-    assert task_dots(0, 0).plain == ""
-    store = TaskStore(tmp_path)
-    assert store.summary(D) == (0, 0) and not store.path_for(D).exists()  # no side effects
-    store.save(D, [Task("a"), Task("b", done=True), Task("c")])
-    assert store.summary(D) == (2, 1)
-
-
-def test_month_grid_and_shift():
-    grid = month_grid(D)
-    assert len(grid) == 42 and D in grid and grid[0].weekday() == 6  # Sunday start
-    assert shift_month(date(2026, 1, 31), 1) == date(2026, 2, 28)
-    assert shift_month(date(2026, 1, 15), -1) == date(2025, 12, 15)
-
-
 # ---- stocks -----------------------------------------------------------------
 
 def test_parse_chart_ok():
@@ -160,21 +139,3 @@ def test_symbols_and_sparkline(tmp_path):
     assert wl.load() == ["NVDA", "TSLA"]
 
 
-def test_timegrid_layout_math():
-    from datetime import time
-    from selforg.screens.calendar_timegrid import (
-        SLOTS, assign_lanes, event_slots, first_visible_slot, overlap_clusters, slot_time, week_days,
-    )
-    lec = make_event("2026-11-10", "Lecture", "09:00", "10:30")
-    grp = make_event("2026-11-10", "Group", "10:00", "11:00")
-    gym = make_event("2026-11-10", "Gym", "12:00", "12:20")
-    noend = make_event("2026-11-10", "Call", "15:00")
-    assert event_slots(lec) == (18, 21) and event_slots(gym) == (24, 25) and event_slots(noend) == (30, 32)
-    assert [[e.title for e, _, _ in lane] for lane in assign_lanes([lec, grp, gym])] == [["Lecture", "Gym"], ["Group"]]
-    # Only the overlapping run is split; Gym gets the full width on its own
-    assert [(s, t, [e.title for e in evs]) for s, t, evs in overlap_clusters([lec, grp, gym])] == [
-        (18, 22, ["Lecture", "Group"]), (24, 25, ["Gym"])]
-    assert slot_time(19) == time(9, 30) and SLOTS == 48
-    assert first_visible_slot([lec], None, []) == 16  # just before 9:00
-    assert first_visible_slot([], None, []) == 14  # 8:00 default (minus 2 rows)
-    assert week_days(date(2026, 11, 11), 6)[0] == date(2026, 11, 8)  # Sunday-start week

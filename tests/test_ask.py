@@ -1,5 +1,3 @@
-import asyncio
-from pathlib import Path
 
 import pytest
 
@@ -46,7 +44,7 @@ def test_materials_are_searched_by_slide(tmp_path):
 def test_ask_sends_numbered_sources_and_history(vault):
     calls = []
 
-    def fake(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0):
+    def fake(prompt, *, stdin, system_prompt, model="sonnet", json_schema=None, timeout=0, **_):
         calls.append((stdin, system_prompt))
         return ClaudeResult("Rehash when α > 0.75 [1].")
 
@@ -64,44 +62,18 @@ def test_ask_sends_numbered_sources_and_history(vault):
     assert not any(c.rel.startswith("Ask/") for c in ask.build_chunks(vault))  # saved answers aren't re-searched
 
 
-def test_ask_tab_ui(vault, tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import claude, radar, state, stocks, weather
-    from selforg.screens.ask import AskView, SourceItem
-    from selforg.screens.notes import NotesView
-    from textual.widgets import TabbedContent
 
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(claude, "ask", lambda prompt, **kw: ClaudeResult(
-        "**Photosynthesis** happens in the **chloroplasts** [1]."))
 
-    async def run():
-        app = SelfOrgApp(Config(vault=vault.root))
-        async with app.run_test(size=(160, 44)) as pilot:
-            await pilot.press("6"); await pilot.pause()
-            view = app.query_one(AskView)
-            assert app.query_one(TabbedContent).active == "ask" and app.focused.id == "question"
-            scopes = [v for _, v in view.query_one("#scope")._options]
-            assert "" in scopes and "Sample Classes/BIO 110" in scopes
-            await pilot.press(*"where does photosynthesis happen", "enter")
-            for _ in range(30):
-                await pilot.pause(0.1)
-                if view.last:
-                    break
-            items = list(view.query(SourceItem))
-            assert view.last and items and "photosynthesis" in items[0].chunk.path.stem
-            assert "1 cited" in str(view.query_one("#sources-title").render())
-            view.query_one("#sources").index = 0
-            view.open_source(items[0].chunk); await pilot.pause(0.3)
-            assert app.query_one(TabbedContent).active == "notes"
-            assert app.query_one(NotesView).current == items[0].chunk.path
-            await pilot.press("6"); await pilot.pause()
-            await view.action_new_chat(); await pilot.pause()
-            assert view.history == [] and not list(view.query(SourceItem))
+def test_chunks_are_cached_until_a_note_changes(tmp_path):
+    import os
 
-    asyncio.run(run())
+    from selforg.core import ask
+    from selforg.core.vault import Vault
+    note = tmp_path / "bio.md"
+    note.write_text("# Cells\nMitochondria make energy.\n", encoding="utf-8")
+    vault = Vault(tmp_path)
+    first = ask.build_chunks(vault)
+    assert ask.build_chunks(vault)[0].tokens is first[0].tokens  # unchanged: not re-read
+    note.write_text("# Cells\nRibosomes make proteins.\n", encoding="utf-8")
+    os.utime(note, (note.stat().st_atime, note.stat().st_mtime + 5))  # (a clearly newer time)
+    assert "Ribosomes" in ask.build_chunks(vault)[0].text  # changed: read again

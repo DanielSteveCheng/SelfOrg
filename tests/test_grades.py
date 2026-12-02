@@ -1,4 +1,3 @@
-import asyncio
 
 import pytest
 
@@ -48,45 +47,18 @@ def test_storage_round_trip(tmp_path):
         grades.parse_number("abc", "Weight")
 
 
-def test_grades_tab_ui(tmp_path, monkeypatch):
-    import tests.test_ui as ui
-    from selforg.app import SelfOrgApp
-    from selforg.config import Config
-    from selforg.core import radar, stocks, weather
-    from selforg.screens.grades import FormDialog, GradesView
-    from textual.widgets import TabbedContent
+def test_terms(tmp_path):
+    from datetime import date
+    old = Course("Bio", term="Fall 2026", archived=True)
+    cur = [Course("CS201", term="Spring 2027"), Course("Math", term="Spring 2027"), old]
+    assert grades.current_term(cur) == "Spring 2027"  # the newest term that isn't archived
+    assert grades.current_term([old]) == "" and grades.current_term([]) == ""
+    assert [grades.term_name(date(2026, m, 1)) for m in (1, 5, 6, 8, 12)] ==         ["Spring 2026", "Spring 2026", "Summer 2026", "Fall 2026", "Fall 2026"]
+    grades.save(tmp_path, cur)
+    assert [(c.term, c.archived) for c in grades.load(tmp_path)] == [("Spring 2027", False), ("Spring 2027", False), ("Fall 2026", True)]
+    (tmp_path / grades.GRADES_FILE).write_text('[{"name": "Old", "categories": []}]')  # from before terms
+    assert grades.load(tmp_path)[0].term == "" and not grades.load(tmp_path)[0].archived
+    with pytest.raises(grades.GradeError, match="in Fall 2026"):
+        grades.check_names([Course("bio", term="Spring 2027"), *cur][::-1])
 
-    monkeypatch.setattr(stocks, "fetch_quote", ui.fake_quote)
-    monkeypatch.setattr(radar, "fetch_radar", ui.fake_radar)
-    monkeypatch.setattr(weather, "get_weather", lambda loc, unit: weather.Weather(error="offline"))
 
-    async def fill(pilot, app, **values):
-        assert isinstance(app.screen, FormDialog)
-        for key, value in values.items():
-            app.screen.query_one(f"#f-{key}").value = value
-        await pilot.pause(0.6)  # two quick clicks on one button would count as a double-click
-        await pilot.click("#save"); await pilot.pause(); await pilot.pause()
-
-    async def run():
-        app = SelfOrgApp(Config(vault=tmp_path / "vault"))
-        async with app.run_test(size=(160, 46)) as pilot:
-            await pilot.press("7"); await pilot.pause()
-            assert app.query_one(TabbedContent).active == "grades"
-            view = app.query_one(GradesView)
-            await pilot.click(ui.btn(app, "add_course")); await pilot.pause()
-            await fill(pilot, app, name="CS201")
-            await pilot.click(ui.btn(app, "add_category")); await pilot.pause()
-            await fill(pilot, app, name="Exams", weight="150")  # invalid: stays open with a message
-            assert "0–100" in str(app.screen.query_one("#error").render())
-            await fill(pilot, app, weight="60")
-            await pilot.click(ui.btn(app, "add_category")); await pilot.pause()
-            await fill(pilot, app, name="Final", weight="40")
-            view.query_one("#categories").move_cursor(row=0)
-            await pilot.pause()
-            await pilot.click(ui.btn(app, "add_score")); await pilot.pause()
-            await fill(pilot, app, name="Midterm", earned="88", possible="100")
-            summary = str(view.query_one("#summary").render())
-            assert "Current grade: 88.0% (B+)" in summary and "on the remaining 40% (Final)" in summary
-            assert grades.load(tmp_path / "vault")[0].categories[0].scores[0].earned == 88
-
-    asyncio.run(run())

@@ -6,7 +6,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _no_real_side_effects(tmp_path, monkeypatch):
-    from selforg.core import canvas, notify, state
-    monkeypatch.setattr(canvas, "SETTINGS_PATH", tmp_path / "_state" / "canvas.json")
+    from selforg.core import keychain, local, notify
+    monkeypatch.setattr(keychain, "_memory", {})  # a fresh in-memory keychain: never the real Credential Manager
+    monkeypatch.setattr(local, "HOME", tmp_path / "_state")  # ~/.selforg: config, state, Canvas, Feed
     monkeypatch.setattr(notify, "send", lambda title, message: True)
-    monkeypatch.setattr(state, "STATE_PATH", tmp_path / "_state" / "state.json")
